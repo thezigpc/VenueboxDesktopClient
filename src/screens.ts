@@ -3,7 +3,8 @@
 
 import { BrowserWindow, ipcMain, screen, type Display } from "electron";
 import { join } from "node:path";
-import type { Screen, StateMsg } from "./protocol";
+import { cookieLog, toElectronCookie, touchScreens } from "./kiosk";
+import type { Screen, ScreenCookie, StateMsg } from "./protocol";
 import { checkShowUrl, navigationAllowed } from "./urls";
 import { viewportFor, type ViewportInfo } from "./viewport";
 import { isHdrColorSpace } from "./video-caps";
@@ -34,6 +35,10 @@ interface Tv {
   viewport?: ViewportInfo;
   /** What the last page actually reported (innerWidth/innerHeight/devicePixelRatio). */
   measured?: { w: number; h: number; dpr: number };
+  /** Box 0.36.0: staff switched Touch on for this screen (show.touch): a kiosk. */
+  kiosk: boolean;
+  /** Counts shows: a cookie that's still being set doesn't load a page the box replaced. */
+  seq: number;
 }
 
 const STATIC = join(__dirname, "..", "..", "static");
@@ -53,6 +58,12 @@ export class ScreenManager {
   private touch = false;
   /** Touch mode's option: GameKit's big on-screen keyboard instead of Windows' touch keyboard. */
   private bigKeyboard = false;
+  /** Lock-down: screens refuse to close in windowed development too (they always do full screen). */
+  private locked = false;
+  /** Quitting (or installing an update): screens may close. */
+  private closing = false;
+  /** navigator.maxTouchPoints, for computers whose displays don't say which one is touch. */
+  private touchPoints = 0;
 
   constructor(
     private readonly o: {
@@ -61,14 +72,47 @@ export class ScreenManager {
       log: (msg: string, extra?: Record<string, unknown>) => void;
       touchMode?: boolean;
       bigKeyboard?: boolean;
+      /** Lock-down's way out: someone held a screen's top-left corner for 3 seconds. */
+      corner?: (screen: string) => void;
     },
   ) {
     this.touch = Boolean(o.touchMode);
     this.bigKeyboard = Boolean(o.bigKeyboard);
     // The screen preload asks this before each page's scripts run (src/screen-preload.ts).
     ipcMain.on("venuebox:touch-mode", (e) => {
-      e.returnValue = { touch: this.touch, keyboard: this.touch && this.bigKeyboard };
+      const tv = this.bySender(e.sender);
+      const touch = Boolean(tv && this.isTouch(tv));
+      e.returnValue = { touch, keyboard: touch && this.bigKeyboard };
     });
+    ipcMain.on("venuebox:corner", (e) => {
+      const tv = this.bySender(e.sender);
+      if (tv) this.o.corner?.(tv.id);
+    });
+  }
+
+  private bySender(wc: Electron.WebContents): Tv | undefined {
+    for (const tv of this.tvs.values()) if (!tv.win.isDestroyed() && tv.win.webContents === wc) return tv;
+    return undefined;
+  }
+
+  /** A kiosk: the box switched Touch on for it, or "Touch mode on every screen" is on here. */
+  private isTouch(tv: Tv): boolean {
+    return tv.kiosk || this.touch;
+  }
+
+  /** Lock-down on or off (the screens refuse to close while it's on). */
+  setLocked(on: boolean) {
+    this.locked = on;
+  }
+
+  /** Quitting or installing an update: let the screens close. */
+  allowClose() {
+    this.closing = true;
+  }
+
+  /** navigator.maxTouchPoints from the renderer (src/main.ts probes it at start). */
+  setTouchPoints(n: number) {
+    this.touchPoints = n;
   }
 
   get touchMode(): boolean {
@@ -88,19 +132,20 @@ export class ScreenManager {
     for (const tv of this.tvs.values()) {
       if (tv.win.isDestroyed()) continue;
       this.applyTouch(tv);
-      tv.win.webContents.reload(); // the keyboard flag is read when a page starts
+      tv.win.webContents.reload(); // the flags are read when a page starts
     }
   }
 
   private applyTouch(tv: Tv) {
     // Pinch zoom (visual zoom) only; our 1920x1080 layout zoom is separate (applyZoom).
-    void tv.win.webContents.setVisualZoomLevelLimits(1, this.touch ? 1 : 3).catch(() => {});
+    void tv.win.webContents.setVisualZoomLevelLimits(1, this.isTouch(tv) ? 1 : 3).catch(() => {});
   }
 
   /** The screens as the box sees them (pixel size, refresh rate). */
   list(): Screen[] {
     const displays = this.displays();
     const names = displays.map((d, i) => displayName(d, i));
+    const touch = touchScreens(displays, this.touchPoints);
     return displays.map((d, i) => ({
       id: screenId(d),
       // Two monitors of the same model: "LG TV (1)", "LG TV (2)".
@@ -108,6 +153,7 @@ export class ScreenManager {
       w: Math.round(d.size.width * d.scaleFactor),
       h: Math.round(d.size.height * d.scaleFactor),
       ...(d.displayFrequency > 0 ? { hz: Math.round(d.displayFrequency) } : {}),
+      ...(touch[i] ? { touch: true } : {}),
     }));
   }
 
@@ -115,7 +161,7 @@ export class ScreenManager {
   view() {
     return this.list().map((s) => {
       const tv = this.tvs.get(s.id);
-      return { ...s, label: tv?.label, showing: tv?.url ?? "", title: tv?.title, state: tv?.state ?? "off", detail: tv?.detail, viewport: tv?.viewport, measured: tv?.measured };
+      return { ...s, label: tv?.label, showing: tv?.url ?? "", title: tv?.title, state: tv?.state ?? "off", detail: tv?.detail, viewport: tv?.viewport, measured: tv?.measured, kiosk: Boolean(tv && this.isTouch(tv)) };
     });
   }
 
@@ -149,14 +195,14 @@ export class ScreenManager {
     for (const [id, tv] of this.tvs) {
       if (seen.has(id)) continue;
       this.o.log("screen removed", { id });
+      this.tvs.delete(id); // first: its "closed" handler mustn't open it again
       this.destroy(tv);
-      this.tvs.delete(id);
     }
     return JSON.stringify(this.listFrom(this.tvs)) !== before;
   }
 
   private listFrom(tvs: Map<string, Tv>) {
-    return [...tvs.values()].map((t) => [t.id, t.display.size, t.display.scaleFactor, t.display.displayFrequency]);
+    return [...tvs.values()].map((t) => [t.id, t.display.size, t.display.scaleFactor, t.display.displayFrequency, t.display.touchSupport, t.display.internal]);
   }
 
   private create(id: string, display: Display, index: number): Tv {
@@ -184,28 +230,45 @@ export class ScreenManager {
         nodeIntegrationInSubFrames: true,
       },
     });
-    const tv: Tv = { id, display, win, state: "off", index, local: true };
+    const tv: Tv = { id, display, win, state: "off", index, local: true, kiosk: false, seq: 0 };
     const wc = win.webContents;
     wc.setWindowOpenHandler(() => ({ action: "deny" })); // no pop-ups, touch mode or not
     this.applyTouch(tv);
     // Touch mode keeps the screen on the box's pages: no links or scripts leaving the
     // origin the box showed, no downloads. The box's own show/reload (loadURL) aren't checked.
     wc.on("will-navigate", (e) => {
-      if (!this.touch || navigationAllowed(tv.url, e.url)) return;
+      if (!this.isTouch(tv) || navigationAllowed(tv.url, e.url)) return;
       e.preventDefault();
-      this.o.log("touch mode: kept the page from leaving", { screen: id, to: e.url.slice(0, 120) });
+      this.o.log("touch screen: kept the page from leaving", { screen: id, to: e.url.slice(0, 120) });
+    });
+    // A kiosk has no devtools (there's no menu or shortcut for them either).
+    wc.on("devtools-opened", () => {
+      if (this.isTouch(tv)) wc.closeDevTools();
     });
     if (!guarded.has(wc.session)) {
       guarded.add(wc.session); // a replugged screen reuses its session: one handler each
-      wc.session.on("will-download", (e) => {
-        if (this.touch) e.preventDefault();
+      const session = wc.session;
+      session.on("will-download", (e) => {
+        // Each screen has its own session: the screen it belongs to now.
+        const owner = [...this.tvs.values()].find((t) => !t.win.isDestroyed() && t.win.webContents.session === session);
+        if (!owner || this.isTouch(owner)) e.preventDefault();
       });
     }
+    // A screen closes only with the app (or when its display goes): not with Alt+F4, the window
+    // menu's Close or a page's window.close(). Windowed development allows it, unless locked down.
+    win.on("close", (e) => {
+      if (this.closing || (this.o.windowed && !this.locked)) return;
+      e.preventDefault();
+      this.o.log("kept a screen from closing", { screen: id, lockdown: this.locked });
+    });
+    // Windows is shutting down or signing out: let it.
+    win.on("query-session-end", () => (this.closing = true));
     // Ctrl+wheel and the like: put our layout zoom back.
     wc.on("zoom-changed", () => setTimeout(() => this.applyZoom(tv), 0));
     wc.on("dom-ready", () => {
-      void wc.insertCSS(HIDE_CURSOR).catch(() => {});
-      if (this.touch) void wc.insertCSS(TOUCH_CSS).catch(() => {});
+      // A TV nobody touches hides the pointer; a kiosk keeps it for a mouse (touch hides it anyway).
+      if (this.isTouch(tv)) void wc.insertCSS(TOUCH_CSS).catch(() => {});
+      else void wc.insertCSS(HIDE_CURSOR).catch(() => {});
       this.applyZoom(tv);
     });
     // Zoom is kept per site: set it again for each new document, and when the size changes.
@@ -215,7 +278,10 @@ export class ScreenManager {
     // Loading = a new document in the main frame. Not did-start-loading: TV pages are SPAs whose
     // history.replaceState right after load fires it again with no did-finish-load after.
     wc.on("did-start-navigation", (details) => {
-      if (details.isMainFrame && !details.isSameDocument && tv.url && !tv.local) this.setState(tv, "loading");
+      if (!details.isMainFrame || details.isSameDocument || !tv.url || tv.local) return;
+      // A touch screen's page trying to leave its origin: will-navigate stops it, no "loading".
+      if (this.isTouch(tv) && details.url !== tv.url && !navigationAllowed(tv.url, details.url)) return;
+      this.setState(tv, "loading");
     });
     wc.on("did-finish-load", () => {
       if (tv.url && !tv.local) {
@@ -255,7 +321,25 @@ export class ScreenManager {
       this.place(tv);
     });
     win.on("closed", () => {
-      if (this.tvs.get(id) === tv) this.tvs.delete(id);
+      if (this.tvs.get(id) !== tv) return;
+      this.tvs.delete(id);
+      if (tv.retry) clearTimeout(tv.retry);
+      if (tv.hang) clearTimeout(tv.hang);
+      // A page's window.close() closes the window without a "close" event: put the screen back
+      // with what it showed (windowed development lets windows go, unless locked down).
+      if (this.closing || (this.o.windowed && !this.locked)) return;
+      this.o.log("screen window closed by itself: opening it again", { screen: id });
+      setTimeout(() => {
+        if (this.closing || this.tvs.has(id)) return;
+        this.sync();
+        const again = this.tvs.get(id);
+        if (!again || !tv.url) return;
+        again.url = tv.url;
+        again.title = tv.title;
+        again.kiosk = tv.kiosk;
+        this.applyTouch(again);
+        this.load(again);
+      }, 500);
     });
     this.render(tv);
     return tv;
@@ -372,8 +456,10 @@ export class ScreenManager {
   }
 
   closeAll() {
-    for (const tv of this.tvs.values()) this.destroy(tv);
+    this.closing = true;
+    const all = [...this.tvs.values()];
     this.tvs.clear();
+    for (const tv of all) this.destroy(tv);
   }
 
   // ---------------------------------------------------------------- box commands
@@ -389,7 +475,7 @@ export class ScreenManager {
     for (const tv of this.tvs.values()) tv.label = labels[tv.id] ?? tv.label;
   }
 
-  show(id: string, url: string, title?: string): boolean {
+  show(id: string, url: string, title?: string, kiosk?: { touch?: boolean; cookie?: ScreenCookie }): boolean {
     const tv = this.tvs.get(id);
     if (!tv) return false;
     const check = checkShowUrl(url);
@@ -402,8 +488,38 @@ export class ScreenManager {
     this.o.log("show", { screen: id, url: url.length > 200 ? `${url.slice(0, 120)}… (${url.length} chars)` : url, title });
     tv.url = url;
     tv.title = title;
-    this.load(tv);
+    const touch = kiosk?.touch === true;
+    if (touch !== tv.kiosk) this.o.log("touch screen (kiosk)", { screen: id, on: touch });
+    tv.kiosk = touch;
+    this.applyTouch(tv);
+    // Box 0.36.0: the screen cookie goes in before the page loads (bg.screen on its first request).
+    const seq = ++tv.seq;
+    if (kiosk?.cookie && /^https?:/i.test(url)) {
+      this.setState(tv, "loading");
+      void this.putCookie(tv, kiosk.cookie).then(() => {
+        if (tv.seq === seq) this.load(tv);
+      });
+    } else this.load(tv);
     return true;
+  }
+
+  /** Box 0.36.0: a renewed cookie for what a screen shows. Set it; the page isn't reloaded. */
+  async setCookie(id: string, cookie: ScreenCookie): Promise<void> {
+    const tv = this.tvs.get(id);
+    if (tv) await this.putCookie(tv, cookie);
+  }
+
+  private async putCookie(tv: Tv, cookie: ScreenCookie): Promise<void> {
+    const c = toElectronCookie(cookie);
+    if (!c.ok) return void this.o.log("screen cookie refused", { screen: tv.id, reason: c.reason });
+    if (tv.win.isDestroyed()) return;
+    try {
+      await tv.win.webContents.session.cookies.set(c.cookie);
+      this.o.log("screen cookie set", { screen: tv.id, ...cookieLog(c.cookie) });
+    } catch (err) {
+      // The message only: it doesn't carry the value.
+      this.o.log("screen cookie not set", { screen: tv.id, ...cookieLog(c.cookie), error: err instanceof Error ? err.message : "failed" });
+    }
   }
 
   off(id: string) {
@@ -412,6 +528,7 @@ export class ScreenManager {
     this.o.log("off", { screen: id });
     tv.url = undefined;
     tv.title = undefined;
+    tv.seq++;
     this.render(tv);
   }
 

@@ -17,5 +17,6 @@ contextBridge.exposeInMainWorld("venuebox", {
   setStartAtLogin: (on: boolean) => ipcRenderer.invoke("login:set", on),
   setTouchMode: (on: boolean, bigKeyboard?: boolean) => ipcRenderer.invoke("touch:set", on, bigKeyboard),
   identify: (id: string) => ipcRenderer.invoke("identify", id),
+  setLockdown: (on: boolean, pin?: string) => ipcRenderer.invoke("lockdown:set", on, pin),
   quit: () => ipcRenderer.invoke("quit"),
 });

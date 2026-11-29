@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { getStartAtLogin, setStartAtLogin } from "./autostart";
 import { BoxClient, checkBox, normalizeBox, type ClientStatus } from "./box-client";
 import { browse, reachable, relocate, type FoundBox } from "./discovery";
+import { hashPin, PIN_RE, PinGuard } from "./kiosk";
 import { REMOTE_KEYS, type BoxMsg, type VideoCaps } from "./protocol";
 import { ScreenManager, type StatusView } from "./screens";
 import { Store } from "./store";
@@ -51,7 +52,7 @@ function log(msg: string, extra?: Record<string, unknown>) {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on("second-instance", () => openSettings());
+  app.on("second-instance", () => requestSettings());
   void app.whenReady().then(start);
 }
 
@@ -63,6 +64,11 @@ let tray: Tray | undefined;
 let updater: Updater;
 let video: VideoPlayers;
 let caps: VideoCaps | undefined;
+let pinWin: BrowserWindow | undefined;
+/** Lock-down: staff typed the PIN; settings stay open to them until that window closes. */
+let unlocked = false;
+const pinGuard = new PinGuard();
+const locked = () => store.config.lockdown === true && Boolean(store.config.pin);
 
 const platformName = () => ({ win32: "windows", darwin: "macos", linux: "linux" })[process.platform as string] ?? process.platform;
 
@@ -80,7 +86,18 @@ async function start() {
     if (on) setStartAtLogin(true);
   }
 
-  screens = new ScreenManager({ windowed, log, report: (m) => client?.send(m), touchMode: store.config.touchMode === true, bigKeyboard: store.config.bigKeyboard === true });
+  screens = new ScreenManager({
+    windowed,
+    log,
+    report: (m) => client?.send(m),
+    touchMode: store.config.touchMode === true,
+    bigKeyboard: store.config.bigKeyboard === true,
+    corner: (id) => {
+      if (locked()) askPin(id);
+    },
+  });
+  screens.setLocked(locked());
+  if (locked() && !getStartAtLogin() && app.isPackaged) setStartAtLogin(true);
   client = new BoxClient({
     boxUrl: () => store.config.box,
     token: store,
@@ -102,7 +119,9 @@ async function start() {
     },
   });
 
+  screens.setTouchPoints(await probeTouchPoints());
   screens.sync();
+  log("screens", { screens: screens.list(), lockdown: locked() });
   video = new VideoPlayers({
     mpvPath: findMpv(),
     send: (m) => client.send(m),
@@ -137,18 +156,33 @@ async function start() {
       updateTray(client.current);
       pushState();
     },
-    prompt: () => openSettings(), // the settings window shows the update banner, above the TVs
+    // The settings window shows the update banner, above the TVs. Locked down: staff see it
+    // next time they open settings (or it installs when Venuebox quits).
+    prompt: () => (locked() ? log("update ready: waiting for staff (lock-down)") : openSettings()),
   });
   updater.start();
 
   powerSaveBlocker.start("prevent-display-sleep");
   setupTray();
-  globalShortcut.register("CommandOrControl+Alt+Shift+V", openSettings);
+  globalShortcut.register("CommandOrControl+Alt+Shift+V", requestSettings);
   setupIpc();
 
   client.restart();
   if (!normalizeBox(store.config.box)) void autoFind();
-  if (windowed) openSettings();
+  if (windowed && !locked()) openSettings();
+}
+
+/** navigator.maxTouchPoints: is there a touchscreen at all (src/kiosk.ts touchScreens). */
+async function probeTouchPoints(): Promise<number> {
+  const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true } });
+  try {
+    await win.loadURL("data:text/html,<title>probe</title>");
+    return Number(await win.webContents.executeJavaScript("navigator.maxTouchPoints")) || 0;
+  } catch {
+    return 0;
+  } finally {
+    win.destroy();
+  }
 }
 
 // ---------------------------------------------------------------- video (box 0.28.0)
@@ -226,7 +260,7 @@ async function autoFind() {
     return;
   }
   // Several boxes, or none (client isolation, other network): staff choose or type it.
-  if (live.length > 1 || firstFind) openSettings();
+  if ((live.length > 1 || firstFind) && !locked()) openSettings();
   firstFind = false;
   findTimer = setTimeout(() => void autoFind(), 20_000);
 }
@@ -256,6 +290,7 @@ async function learnBoxId() {
 // Screen windows come and go with displays; the app runs until "Quit" in settings/tray.
 app.on("window-all-closed", () => {});
 app.on("before-quit", () => {
+  screens?.allowClose(); // lock-down keeps screens open, but not against Quit or an update
   video?.killAll();
   client?.stop();
   screens?.closeAll();
@@ -286,6 +321,7 @@ function onMessage(m: BoxMsg) {
       if (video.isPlaying(m.screen)) {
         if (m.url === screens.currentUrl(m.screen)) {
           log("show: same page as under the video, kept the video playing", { screen: m.screen });
+          if (m.cookie) void screens.setCookie(m.screen, m.cookie);
           break;
         }
         void video.close(m.screen, "new show");
@@ -294,7 +330,11 @@ function onMessage(m: BoxMsg) {
         client.send({ type: "state", screen: m.screen, showing: m.url, status: "error", detail: `this app can't play ${m.kind}` });
         break;
       }
-      screens.show(m.screen, m.url, m.title);
+      // Box 0.36.0: touch = staff switched Touch on (a kiosk); cookie = bg.screen for the page.
+      screens.show(m.screen, m.url, m.title, { touch: m.touch, cookie: m.cookie });
+      break;
+    case "cookie":
+      void screens.setCookie(m.screen, m.cookie);
       break;
     case "off":
       void video.close(m.screen, "off");
@@ -358,6 +398,8 @@ function snapshot() {
     startAtLogin: getStartAtLogin(),
     touchMode: screens.touchMode,
     bigKeyboard: screens.bigKeyboardOn,
+    lockdown: locked(),
+    hasPin: Boolean(store.config.pin),
     screens: screens.view(),
     update: updater?.state ?? ({ phase: "dev" } as UpdateState),
     searching,
@@ -367,6 +409,47 @@ function snapshot() {
 
 function pushState() {
   if (settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send("state", snapshot());
+}
+
+/** Settings from the tray, the shortcut or a second start: behind the PIN when locked down. */
+function requestSettings(screenId?: string) {
+  if (locked() && !unlocked) askPin(screenId);
+  else openSettings();
+}
+
+/** Lock-down's way out: a PIN pad on that screen, above everything. */
+function askPin(screenId?: string) {
+  if (settingsWin && !settingsWin.isDestroyed() && unlocked) return openSettings();
+  if (pinWin && !pinWin.isDestroyed()) {
+    pinWin.show();
+    pinWin.focus();
+    return;
+  }
+  log("lock-down: PIN asked", { screen: screenId });
+  const area = (screenId && screen.getAllDisplays().find((d) => String(d.id) === screenId)) || screen.getPrimaryDisplay();
+  const w = 380;
+  const h = 520;
+  pinWin = new BrowserWindow({
+    x: Math.round(area.bounds.x + (area.bounds.width - w) / 2),
+    y: Math.round(area.bounds.y + (area.bounds.height - h) / 2),
+    width: w,
+    height: h,
+    frame: false,
+    resizable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    backgroundColor: "#111318",
+    webPreferences: { preload: join(__dirname, "pin-preload.js"), sandbox: true, contextIsolation: true, nodeIntegration: false },
+  });
+  pinWin.setAlwaysOnTop(true, "screen-saver", 3);
+  pinWin.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  pinWin.webContents.on("will-navigate", (e) => e.preventDefault());
+  void pinWin.loadFile(join(STATIC, "pin.html"));
+  const idle = setTimeout(() => pinWin && !pinWin.isDestroyed() && pinWin.close(), 60_000);
+  pinWin.on("closed", () => {
+    clearTimeout(idle);
+    pinWin = undefined;
+  });
 }
 
 function openSettings() {
@@ -389,7 +472,14 @@ function openSettings() {
   if (!windowed) settingsWin.setAlwaysOnTop(true, "screen-saver", 2);
   settingsWin.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   void settingsWin.loadFile(join(STATIC, "settings.html"));
-  settingsWin.on("closed", () => (settingsWin = undefined));
+  // Locked down: staff who walk away from it don't leave it open to the public.
+  const lockAgain = setTimeout(() => locked() && settingsWin?.close(), 10 * 60_000);
+  settingsWin.on("closed", () => {
+    clearTimeout(lockAgain);
+    settingsWin = undefined;
+    if (unlocked) log("lock-down: settings closed, locked again");
+    unlocked = false;
+  });
 }
 
 function setupIpc() {
@@ -440,6 +530,7 @@ function setupIpc() {
     return { ok: true };
   });
   ipcMain.handle("login:set", (_e, on: boolean) => {
+    if (!on && locked()) return { ok: false, error: "Lock-down starts Venuebox at sign-in: turn lock-down off first." };
     setStartAtLogin(Boolean(on));
     store.update({ startAtLogin: Boolean(on) });
     return { ok: true };
@@ -452,6 +543,33 @@ function setupIpc() {
     return { ok: true };
   });
   ipcMain.handle("identify", (_e, id: string) => screens.identify(String(id)));
+  // Lock-down: on needs a PIN (a new one, or the saved one kept); off just turns it off (the
+  // settings window is only open to staff while locked down).
+  ipcMain.handle("lockdown:set", (_e, on: boolean, pin?: string) => {
+    if (on) {
+      if (pin !== undefined && pin !== "" && !PIN_RE.test(String(pin))) return { ok: false, error: "The PIN is 4 to 8 digits." };
+      if (!pin && !store.config.pin) return { ok: false, error: "Choose a PIN first (4 to 8 digits)." };
+      store.update({ lockdown: true, ...(pin ? { pin: hashPin(String(pin)) } : {}), startAtLogin: true });
+      setStartAtLogin(true);
+      unlocked = true; // staff are in this window now
+    } else store.update({ lockdown: false });
+    screens.setLocked(locked());
+    log("lock-down", { on: locked() });
+    pushState();
+    updateTray(client.current);
+    return { ok: true };
+  });
+  ipcMain.handle("pin:submit", (_e, pin: string) => {
+    const r = pinGuard.check(String(pin ?? ""), store.config.pin);
+    log(r.ok ? "lock-down: right PIN, settings open" : "lock-down: wrong PIN", r.waitMs ? { waitMs: r.waitMs } : undefined);
+    if (r.ok) {
+      unlocked = true;
+      pinWin?.close();
+      openSettings();
+    }
+    return r;
+  });
+  ipcMain.handle("pin:cancel", () => pinWin?.close());
   ipcMain.handle("quit", () => app.quit());
 }
 
@@ -477,7 +595,7 @@ function trayIcon() {
 function setupTray() {
   try {
     tray = new Tray(trayIcon());
-    tray.on("click", openSettings);
+    tray.on("click", () => requestSettings());
   } catch (err) {
     log("no tray available", { error: String(err) }); // Linux kiosk sessions
   }
@@ -492,11 +610,12 @@ function updateTray(s: ClientStatus) {
     Menu.buildFromTemplate([
       { label: text, enabled: false },
       { type: "separator" },
-      { label: "Settings…", click: openSettings },
+      { label: locked() ? "Settings… (staff PIN)" : "Settings…", click: () => requestSettings() },
       updater?.state.phase === "ready"
-        ? { label: `Install update ${updater.state.version}…`, click: openSettings }
-        : { label: "Check for updates", enabled: app.isPackaged, click: () => void updater?.check().then(() => openSettings()) },
-      { label: "Quit Venuebox", click: () => app.quit() },
+        ? { label: `Install update ${updater.state.version}…`, click: () => requestSettings() }
+        : { label: "Check for updates", enabled: app.isPackaged && !locked(), click: () => void updater?.check().then(() => openSettings()) },
+      // Locked down: Quit is in the settings window, behind the PIN.
+      ...(locked() ? [] : [{ label: "Quit Venuebox", click: () => app.quit() }]),
     ]),
   );
 }

@@ -36,6 +36,11 @@ function render(s) {
   $("bigKeyboard").checked = Boolean(s.bigKeyboard);
   $("bigKeyboard").disabled = !s.touchMode;
   $("unpair").disabled = !s.paired;
+  $("lockdown").checked = Boolean(s.lockdown);
+  $("login").disabled = Boolean(s.lockdown);
+  // Not locked down: type a PIN, then tick the box. Locked down: change it here.
+  $("savePin").hidden = !s.lockdown;
+  $("pin").placeholder = s.lockdown ? "New PIN (4 to 8 digits)" : s.hasPin ? "Staff PIN (empty: keep the saved one)" : "Staff PIN (4 to 8 digits), then tick the box";
 
   const u = s.update || { phase: "dev" };
   const when = (iso) => (iso ? new Date(iso).toLocaleString() : "");
@@ -97,7 +102,8 @@ function render(s) {
     const meta = document.createElement("div");
     meta.className = "meta";
     const what = sc.showing ? `${sc.state}: ${sc.title || sc.showing}` : "nothing showing";
-    meta.textContent = `${sc.w}×${sc.h}${sc.hz ? ` @${sc.hz} Hz` : ""} · ${what}${sc.detail ? ` (${sc.detail})` : ""}`;
+    const touch = sc.kiosk ? " · touch screen (kiosk)" : sc.touch ? " · has a touchscreen" : "";
+    meta.textContent = `${sc.w}×${sc.h}${sc.hz ? ` @${sc.hz} Hz` : ""}${touch} · ${what}${sc.detail ? ` (${sc.detail})` : ""}`;
     meta.title = sc.showing || "";
     left.append(name, meta);
     if (sc.viewport) {
@@ -151,6 +157,21 @@ $("saveName").onclick = async () => {
 $("login").onchange = (e) => api.setStartAtLogin(e.target.checked);
 $("touch").onchange = (e) => api.setTouchMode(e.target.checked);
 $("bigKeyboard").onchange = (e) => api.setTouchMode($("touch").checked, e.target.checked);
+$("lockdown").onchange = async (e) => {
+  const on = e.target.checked;
+  const pin = $("pin").value.trim();
+  const r = await api.setLockdown(on, on ? pin : undefined);
+  if (r.ok) $("pin").value = "";
+  msg($("lockMsg"), r.ok ? (on ? "Locked down. Close this window to lock it." : "Lock-down is off.") : r.error, r.ok ? "ok" : "bad");
+  render(await api.state());
+};
+$("savePin").onclick = async () => {
+  const pin = $("pin").value.trim();
+  if (!/^\d{4,8}$/.test(pin)) return msg($("lockMsg"), "The PIN is 4 to 8 digits.", "bad");
+  const r = await api.setLockdown(true, pin);
+  if (r.ok) $("pin").value = "";
+  msg($("lockMsg"), r.ok ? "PIN changed." : r.error, r.ok ? "ok" : "bad");
+};
 $("unpair").onclick = async () => {
   if (!confirm("Unpair this computer? Its screens show a new pairing code, and staff must remove the old entry on the box.")) return;
   await api.unpair();

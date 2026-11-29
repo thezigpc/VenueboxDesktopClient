@@ -100,10 +100,17 @@
   <section>
     <h2>This computer</h2>
     <label class="check"><input type="checkbox" id="login"> Start Venuebox when this computer starts</label>
-    <label class="check" style="margin-top:10px"><input type="checkbox" id="touch"> Touch mode</label>
-    <div class="msg">For touchscreens that many people use: games forget the last person, pinch zoom and swipes are off, and the screens stay on the box's pages. Typing uses the Windows touch keyboard. Pages reload when you change it.</div>
+    <label class="check" style="margin-top:10px"><input type="checkbox" id="touch"> Touch mode on every screen</label>
+    <div class="msg">A touch screen (a kiosk, such as check-in) takes taps and stays on the box's pages: games forget the last person, pinch zoom and swipes are off. With box 0.36 or later, switch <b>Touch</b> on for that screen on the box's TVs page instead; this option makes every screen here a touch screen (older boxes). Other screens ignore taps and clicks. Pages reload when you change it.</div>
     <label class="check" style="margin:6px 0 0 24px"><input type="checkbox" id="bigKeyboard"> Use the big on-screen keyboard</label>
-    <div class="msg" style="margin-left:24px">Only if this PC is set not to show the Windows touch keyboard.</div>
+    <div class="msg" style="margin-left:24px">On touch screens, games show their own big keyboard. Use it if this PC doesn't show the Windows touch keyboard (Windows hides it while a keyboard is attached).</div>
+    <label class="check" style="margin-top:14px"><input type="checkbox" id="lockdown"> Lock this computer to Venuebox</label>
+    <div class="msg">For a kiosk: Venuebox starts at sign-in, its screens can't be closed, and settings and Quit need the staff PIN. To get back in, hold the top-left corner of a screen for 3 seconds (or press Ctrl+Alt+Shift+V), then type the PIN. To keep people out of Windows itself, see "Kiosks" in the README.</div>
+    <div class="row" style="margin-top:6px" id="pinRow">
+      <input type="text" id="pin" inputmode="numeric" maxlength="8" placeholder="New PIN (4 to 8 digits)" autocomplete="off" spellcheck="false" style="-webkit-text-security: disc">
+      <button id="savePin">Change PIN</button>
+    </div>
+    <div class="msg" id="lockMsg"></div>
     <div class="row" style="margin-top:12px">
       <button class="danger" id="unpair">Unpair from the box</button>
       <button class="danger" id="quit">Quit Venuebox</button>

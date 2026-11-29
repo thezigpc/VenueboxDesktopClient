@@ -61,6 +61,7 @@ Flags and environment:
 | `src/discovery.ts` | DNS-SD browse for `_venuebox._tcp.local` (legacy unicast from an ephemeral port per LAN interface; no dependencies). The box is remembered by its TXT `id`: when the saved address stops answering, the client re-browses and follows the same id to its new address, keeping the pairing. |
 | `src/video.ts`, `src/mpv-ipc.ts`, `src/video-caps.ts`, `src/video-tracks.ts` | The video player: one mpv per screen while it plays, driven over JSON IPC; every `video` op gets one `video-reply`, `video-state` when it changes by itself (10 s progress while playing). What `hello.video` declares. Tested with a fake mpv (`test/fake-mpv.ts`). |
 | `src/screens.ts` | One frameless, full-screen, always-on-top window per display; `show`/`off`/`reload`/`identify`/`preview`; reports `state`; retries failed loads, restarts crashed or hung pages; hotplug. |
+| `src/kiosk.ts`, `src/screen-preload.ts`, `static/pin.*` | Kiosks (box 0.36.0): which screens have a touchscreen, the screen cookie for Electron, the lock-down PIN (scrypt, wrong-PIN back-off); the preload sets GameKit's flags, drops input on TVs nobody touches and watches the corner. |
 | `src/store.ts` | `config.json` + `token.dat` (Electron `safeStorage`: DPAPI / Keychain / keyring) in the app's user-data folder. |
 | `src/main.ts` | Wires it up: single instance, no display sleep, autoplay, tray, settings window (Ctrl+Alt+Shift+V), start at login (on by default for installed builds). |
 
@@ -88,14 +89,76 @@ for the next / previous episode. The box's remote (TVs page): ↑↓ open and mo
 Select picks (or pauses), ←→ seek 10 s, volume and mute, Home stops. With no video playing,
 the remote's keys go into that screen's page (arrows, Enter, Escape, media keys).
 
-**Touch mode** (Settings, off by default) is for touchscreens many people use. Pages get
-`window.__BARGAMES_SHARED_SCREEN__ = true` before their scripts run (GameKit: kiosk games
-forget the last person), pinch zoom and swipe navigation are off, pages can't leave the
-origin the box showed, and pop-ups and downloads are blocked. Typing uses the Windows touch
-keyboard. Its option "Use the big on-screen keyboard" also sets
-`window.__BARGAMES_KEYBOARD__ = true` (GameKit's `<OnScreenKeyboard />`), for PCs set not to
-show Windows' keyboard. Touch mode off sets nothing. The flags reach iframes too
-(`src/screen-preload.ts`).
+**Touch screens and kiosks** (box 0.36.0+). A touchscreen this PC drives (a touchscreen laptop,
+an all-in-one) can be a **kiosk**, such as the check-in screen:
+- Venuebox reports which screens have a touchscreen (`touch` in `hello`).
+- Staff switch **Touch** on for that screen on the box's TVs page, and the box sends its page
+  with `touch: true`.
+- That screen then takes taps, clicks and the keyboard, and keeps the pointer. It also:
+  - stays on the shown page's origin, with no pop-ups, downloads or devtools;
+  - turns pinch zoom and swipe navigation off;
+  - sets `window.__BARGAMES_SHARED_SCREEN__ = true` before page scripts run (GameKit: kiosk
+    games forget the last person).
+- Typing uses the Windows touch keyboard. The option "Use the big on-screen keyboard" also sets
+  `window.__BARGAMES_KEYBOARD__ = true` (GameKit's `<OnScreenKeyboard />`). Windows hides its
+  own keyboard while a physical one is attached, as on a laptop.
+- Screens without Touch are TVs nobody touches: pointer and touch input is dropped before the
+  page sees it, and the pointer is hidden.
+- "Touch mode on every screen" (Settings) makes every screen here a touch screen, for boxes
+  before 0.36.
+- The flags reach iframes too (`src/screen-preload.ts`).
+
+Every http(s) `show` carries the screen's **cookie**. Venuebox sets it in that screen's
+session before loading the page, and again when the box renews it every 6 hours (no reload).
+The venue's apps read it with `bg.screen(req)`: that's how Check-in knows it's a kiosk. Its
+value is never logged.
+
+A Venuebox screen window never closes by itself, whether from Alt+F4, the window menu or a
+page's `window.close()`. One that does go is opened again with its page.
+
+## Kiosks: locking a PC to Venuebox
+
+In Settings → This computer, type a staff PIN (4 to 8 digits) and tick **Lock this computer to
+Venuebox**. Then:
+- Venuebox starts at sign-in.
+- Its screens can't be closed.
+- Settings, updates and Quit need the PIN: the tray menu, Ctrl+Alt+Shift+V and starting
+  Venuebox again all ask for it.
+- **Staff way out:** hold the **top-left corner** of any screen for 3 seconds (finger or
+  mouse), or press Ctrl+Alt+Shift+V, then type the PIN. Settings stay open until the window
+  closes (after 10 minutes at most), then it's locked again. Five wrong PINs make the pad wait
+  a minute, then longer.
+- An update waits for staff (the settings window shows it) or installs when Venuebox quits.
+
+Lock-down keeps people inside Venuebox's screens. Windows itself (the Windows key, Alt+Tab,
+Ctrl+Alt+Del, swipes from the screen edge) needs Windows' own kiosk settings. Venuebox doesn't
+change Windows. Set it up yourself, signed in as an administrator:
+
+1. **A separate Windows account for the kiosk** (a local standard user, say `kiosk`). Sign
+   in as it once, install Venuebox there with the install command above, pair it, and turn on
+   lock-down. The pairing and settings belong to that account.
+2. **Sign it in automatically** after a power cut: Sysinternals Autologon
+   (`autologon.exe kiosk <computer name> <password>`), or `netplwiz` on editions that offer it.
+3. **Edge swipes off** (touchscreens): `gpedit.msc` → Computer Configuration → Administrative
+   Templates → Windows Components → Edge UI → "Allow edge swipe" → Disabled (Pro and above).
+4. **Venuebox as the only shell** (Windows Enterprise, Education or IoT Enterprise: Shell
+   Launcher). Windows' "Set up a kiosk" (Assigned Access) in Settings takes only Store apps,
+   so it can't run Venuebox. Shell Launcher can. In an administrator PowerShell:
+
+   ```powershell
+   Enable-WindowsOptionalFeature -Online -FeatureName Client-EmbeddedShellLauncher -All
+   # Restart Windows, then:
+   $sl  = [wmiclass]"\\localhost\root\standardcimv2\embedded:WESL_UserSetting"
+   $sid = (New-Object System.Security.Principal.NTAccount("kiosk")).Translate([System.Security.Principal.SecurityIdentifier]).Value
+   $sl.SetDefaultShell("explorer.exe", 0)                                        # everyone else: the normal desktop
+   $sl.SetCustomShell($sid, "C:\VenueboxDesktopClient\Venuebox.exe", $null, $null, 0)  # kiosk: Venuebox (0 = restart it if it exits)
+   $sl.SetEnabled($true)
+   ```
+
+   Undo: `$sl.RemoveCustomShell($sid)`, or `$sl.SetEnabled($false)` for everyone. There's no
+   taskbar or tray in that session: use the corner or Ctrl+Alt+Shift+V. To reach Windows,
+   press Ctrl+Alt+Del and sign out, then sign in as an administrator. Test it on a spare PC
+   or account first.
 
 ## Build installers
 

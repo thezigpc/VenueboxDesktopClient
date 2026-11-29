@@ -5,6 +5,7 @@ import { app, safeStorage } from "electron";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { TokenStore } from "./box-client";
+import type { PinHash } from "./kiosk";
 
 export interface Config {
   /** The box address as typed ("192.168.1.20" or "http://192.168.1.20:7210"). */
@@ -20,6 +21,10 @@ export interface Config {
   touchMode?: boolean;
   /** Touch mode option: GameKit's big on-screen keyboard (PCs that don't show Windows' one). */
   bigKeyboard?: boolean;
+  /** Lock-down: start at sign-in, screens refuse to close, settings and Quit need the PIN. */
+  lockdown?: boolean;
+  /** The staff PIN (scrypt), for lock-down. */
+  pin?: PinHash;
 }
 
 function writeAtomic(file: string, data: string | Buffer) {

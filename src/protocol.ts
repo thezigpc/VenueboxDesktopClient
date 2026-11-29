@@ -21,6 +21,8 @@ export interface Screen {
   w: number;
   h: number;
   hz?: number;
+  /** Box 0.36.0: this monitor has a touchscreen (staff still switch Touch on, on the TVs page). */
+  touch?: boolean;
 }
 
 export type Delivery = "native-url" | "hls";
@@ -158,6 +160,25 @@ export interface ShowMsg {
   url: string;
   kind: Delivery;
   title?: string;
+  /**
+   * Box 0.36.0: staff switched Touch on for this screen: it's a kiosk people tap. Let input
+   * through and keep it on the shown page's origin. Absent/false: a TV nobody touches.
+   */
+  touch?: boolean;
+  /** Box 0.36.0: set it for `cookie.url` before loading `url`. Never log its value. */
+  cookie?: ScreenCookie;
+}
+
+/** Box 0.36.0: the screen cookie (bg.screen in the venue's apps). `expires`: Unix seconds. */
+export interface ScreenCookie {
+  url: string;
+  name: string;
+  value: string;
+  path: string;
+  httpOnly: boolean;
+  secure: boolean;
+  sameSite: "Lax";
+  expires: number;
 }
 /**
  * Box 0.28.0: play a video link full screen over the page (play), or control it. `url` and
@@ -174,6 +195,8 @@ export type BoxMsg =
   | ShowMsg
   | VideoMsg
   | { type: "key"; screen: string; key: string }
+  /** Box 0.36.0: a fresh cookie for what's showing (every 6 h): set it, don't reload. */
+  | { type: "cookie"; screen: string; cookie: ScreenCookie }
   | { type: "off"; screen: string }
   | { type: "reload"; screen: string }
   | { type: "identify"; screen: string; label: string }

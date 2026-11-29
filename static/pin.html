@@ -1,0 +1,35 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'">
+<title>Venuebox: staff PIN</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #111318; color: #e8e8ea; overflow: hidden; user-select: none; touch-action: manipulation; }
+  body { font-family: "Segoe UI", system-ui, -apple-system, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 18px; border: 2px solid #f5a82b; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0; }
+  .dots { font-size: 34px; letter-spacing: 0.35em; min-height: 44px; color: #f5a82b; font-variant-numeric: tabular-nums; }
+  .msg { font-size: 14px; min-height: 20px; color: #9196a1; text-align: center; }
+  .msg.bad { color: #ef6b6b; }
+  .pad { display: grid; grid-template-columns: repeat(3, 92px); gap: 12px; }
+  button { height: 72px; font: 600 28px "Segoe UI", system-ui, sans-serif; color: #e8e8ea; background: #2a2e38; border: 1px solid #383d4a; border-radius: 12px; cursor: pointer; }
+  button:active { background: #3a4050; }
+  button.wide { font-size: 17px; }
+  button.ok { background: #f5a82b; border-color: #f5a82b; color: #1a1205; }
+  button:disabled { opacity: 0.45; }
+</style>
+</head>
+<body>
+  <h1>Staff PIN</h1>
+  <div class="dots" id="dots"></div>
+  <div class="msg" id="msg">Type the PIN to open Venuebox's settings.</div>
+  <div class="pad" id="pad">
+    <button>1</button><button>2</button><button>3</button>
+    <button>4</button><button>5</button><button>6</button>
+    <button>7</button><button>8</button><button>9</button>
+    <button class="wide" id="cancel">Cancel</button><button>0</button><button class="ok wide" id="enter">OK</button>
+  </div>
+<script src="pin.js"></script>
+</body>
+</html>
