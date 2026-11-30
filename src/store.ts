@@ -25,6 +25,8 @@ export interface Config {
   lockdown?: boolean;
   /** The staff PIN (scrypt), for lock-down. */
   pin?: PinHash;
+  /** Box 0.39.0: every physical adapter's MAC seen here (Wake-on-LAN), newest first. */
+  macs?: string[];
 }
 
 function writeAtomic(file: string, data: string | Buffer) {

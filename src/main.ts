@@ -6,12 +6,13 @@
 
 import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, powerSaveBlocker, screen, Tray } from "electron";
 import { appendFileSync, existsSync, renameSync, statSync } from "node:fs";
-import { hostname } from "node:os";
+import { hostname, networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { getStartAtLogin, setStartAtLogin } from "./autostart";
 import { BoxClient, checkBox, normalizeBox, type ClientStatus } from "./box-client";
 import { browse, reachable, relocate, type FoundBox } from "./discovery";
 import { hashPin, PIN_RE, PinGuard } from "./kiosk";
+import { currentMacs, mergeMacs } from "./macs";
 import { REMOTE_KEYS, type BoxMsg, type VideoCaps } from "./protocol";
 import { ScreenManager, type StatusView } from "./screens";
 import { Store } from "./store";
@@ -111,6 +112,15 @@ async function start() {
     video: () => caps,
     // Box 0.29.0: the TVs page remote. Keys go to the video player while one plays, else the page.
     keys: () => [...REMOTE_KEYS],
+    // Box 0.39.0: Wake-on-LAN. Left out until this PC has a physical adapter's MAC.
+    wake: () => {
+      const macs = mergeMacs(currentMacs(networkInterfaces()), store.config.macs);
+      if (macs.join() !== (store.config.macs ?? []).join()) {
+        store.update({ macs });
+        log("wake-on-lan: adapters", { macs });
+      }
+      return macs.length ? { macs } : undefined;
+    },
     onStatus,
     onMessage,
     log,

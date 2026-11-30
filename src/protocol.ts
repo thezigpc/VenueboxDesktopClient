@@ -89,6 +89,8 @@ export interface HelloMsg {
   video?: VideoCaps;
   /** Box 0.29.0: remote keys it takes as "key" messages (from REMOTE_KEYS). */
   keys?: string[];
+  /** Box 0.39.0: Wake-on-LAN. Physical adapters' MACs, "aa:bb:cc:dd:ee:ff", at most 8 ([] clears them). */
+  wake?: { macs: string[] };
 }
 export interface ScreensMsg {
   type: "screens";

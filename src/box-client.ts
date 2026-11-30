@@ -28,6 +28,8 @@ export interface BoxClientDeps {
   video?: () => VideoCaps | undefined;
   /** Box 0.29.0: remote keys it takes as "key" messages (sent in hello). */
   keys?: () => string[];
+  /** Box 0.39.0: MACs for Wake-on-LAN (undefined: leave the field out). */
+  wake?: () => { macs: string[] } | undefined;
   onStatus: (s: ClientStatus) => void;
   onMessage: (m: BoxMsg) => void;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
@@ -344,6 +346,7 @@ export class BoxClient {
         heard();
         const video = this.d.video?.();
         const keys = this.d.keys?.();
+        const wake = this.d.wake?.();
         ws.send(
           JSON.stringify({
             type: "hello",
@@ -354,6 +357,7 @@ export class BoxClient {
             deliveries: ["native-url"],
             ...(video ? { video } : {}),
             ...(keys?.length ? { keys } : {}),
+            ...(wake ? { wake } : {}),
           } satisfies ClientMsg),
         );
       });

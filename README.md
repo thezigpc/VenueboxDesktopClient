@@ -117,6 +117,31 @@ value is never logged.
 A Venuebox screen window never closes by itself, whether from Alt+F4, the window menu or a
 page's `window.close()`. One that does go is opened again with its page.
 
+## Wake-on-LAN (box 0.39.0+)
+
+Venuebox tells the box the MAC address of every physical network adapter this PC has had, wired
+and Wi-Fi (not virtual ones: Hyper-V, VMware, VirtualBox, VPNs). It remembers them, so an
+Ethernet port that's unplugged today still counts. When the PC is offline, the TVs page shows
+**Wake**, and the box sends the wake packet to all of those addresses (`src/macs.ts`).
+
+Set the PC up once to wake from the network:
+- The wired adapter: Device Manager → Network adapters → the Ethernet adapter → Power Management:
+  tick "Allow this device to wake the computer" and "Only allow a magic packet". On Advanced,
+  set "Wake on Magic Packet" to Enabled.
+- The BIOS/UEFI: turn on Wake-on-LAN (also called "Power on by PCI-E" or "Resume by LAN").
+- To wake it from shut down (not only sleep): Control Panel → Power Options → "Choose what the
+  power buttons do" → untick "Turn on fast startup".
+
+It works over a network cable. Over Wi-Fi it rarely does.
+
+## Screens that come and go
+
+Each screen's id stays the same when Windows renumbers its monitors (`src/screen-ids.ts`). A
+display that goes away, such as a TV switched off or in HDMI standby, stays on the box's list for
+45 seconds. If it comes back in that time, it shows what the box sent it, and the box never saw it
+go. After that the box hides it (box 0.38.5+), keeps its settings, and brings it back when it
+returns.
+
 ## Kiosks: locking a PC to Venuebox
 
 In Settings → This computer, type a staff PIN (4 to 8 digits) and tick **Lock this computer to
