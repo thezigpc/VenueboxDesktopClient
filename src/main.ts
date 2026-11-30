@@ -426,7 +426,7 @@ function askPin(screenId?: string) {
     return;
   }
   log("lock-down: PIN asked", { screen: screenId });
-  const area = (screenId && screen.getAllDisplays().find((d) => String(d.id) === screenId)) || screen.getPrimaryDisplay();
+  const area = (screenId && screens.displayFor(screenId)) || screen.getPrimaryDisplay();
   const w = 380;
   const h = 520;
   pinWin = new BrowserWindow({

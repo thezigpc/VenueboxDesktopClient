@@ -4,6 +4,7 @@
 import { BrowserWindow, ipcMain, screen, type Display } from "electron";
 import { join } from "node:path";
 import { cookieLog, toElectronCookie, touchScreens } from "./kiosk";
+import { screenIds } from "./screen-ids";
 import type { Screen, ScreenCookie, StateMsg } from "./protocol";
 import { checkShowUrl, navigationAllowed } from "./urls";
 import { viewportFor, type ViewportInfo } from "./viewport";
@@ -49,7 +50,6 @@ const TOUCH_CSS = "html, body { touch-action: pan-x pan-y !important; overscroll
 const RETRY_MS = 10_000;
 const MAX_PREVIEW_B64 = 270_000; // ≈200 KB of JPEG
 
-export const screenId = (d: Display) => String(d.id);
 const guarded = new WeakSet<Electron.Session>();
 
 export class ScreenManager {
@@ -146,8 +146,9 @@ export class ScreenManager {
     const displays = this.displays();
     const names = displays.map((d, i) => displayName(d, i));
     const touch = touchScreens(displays, this.touchPoints);
+    const ids = this.ids(displays);
     return displays.map((d, i) => ({
-      id: screenId(d),
+      id: ids[i],
       // Two monitors of the same model: "LG TV (1)", "LG TV (2)".
       name: names.filter((n) => n === names[i]).length > 1 ? `${names[i].slice(0, 54)} (${i + 1})` : names[i],
       w: Math.round(d.size.width * d.scaleFactor),
@@ -165,6 +166,17 @@ export class ScreenManager {
     });
   }
 
+  /** Ids that survive Windows renumbering its monitors (src/screen-ids.ts). */
+  private ids(displays: Display[]): string[] {
+    return screenIds(displays, screen.getPrimaryDisplay().id);
+  }
+
+  /** The display a screen id is on now. */
+  displayFor(id: string): Display | undefined {
+    const displays = this.displays();
+    return displays[this.ids(displays).indexOf(id)];
+  }
+
   private displays(): Display[] {
     // Primary first, then left to right, top to bottom: stable "Screen 1, 2, 3" names.
     const primary = screen.getPrimaryDisplay().id;
@@ -179,13 +191,14 @@ export class ScreenManager {
     const displays = this.displays();
     const before = JSON.stringify(this.listFrom(this.tvs));
     const seen = new Set<string>();
+    const ids = this.ids(displays);
     displays.forEach((d, index) => {
-      const id = screenId(d);
+      const id = ids[index];
       seen.add(id);
       const tv = this.tvs.get(id);
       if (!tv) {
         this.tvs.set(id, this.create(id, d, index));
-        this.o.log("screen added", { id, name: displayName(d, index), bounds: d.bounds });
+        this.o.log("screen added", { id, displayId: d.id, name: displayName(d, index), bounds: d.bounds });
       } else {
         tv.display = d;
         tv.index = index;

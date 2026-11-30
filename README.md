@@ -62,6 +62,7 @@ Flags and environment:
 | `src/video.ts`, `src/mpv-ipc.ts`, `src/video-caps.ts`, `src/video-tracks.ts` | The video player: one mpv per screen while it plays, driven over JSON IPC; every `video` op gets one `video-reply`, `video-state` when it changes by itself (10 s progress while playing). What `hello.video` declares. Tested with a fake mpv (`test/fake-mpv.ts`). |
 | `src/screens.ts` | One frameless, full-screen, always-on-top window per display; `show`/`off`/`reload`/`identify`/`preview`; reports `state`; retries failed loads, restarts crashed or hung pages; hotplug. |
 | `src/kiosk.ts`, `src/screen-preload.ts`, `static/pin.*` | Kiosks (box 0.36.0): which screens have a touchscreen, the screen cookie for Electron, the lock-down PIN (scrypt, wrong-PIN back-off); the preload sets GameKit's flags, drops input on TVs nobody touches and watches the corner. |
+| `src/screen-ids.ts` | Screen ids that survive Windows renumbering monitors (sleep, docks, drivers, Remote Desktop): the primary display is `main`, a built-in panel otherwise `internal`, other monitors `x-` + a hash of their name (`-2`… for identical ones, left to right). |
 | `src/store.ts` | `config.json` + `token.dat` (Electron `safeStorage`: DPAPI / Keychain / keyring) in the app's user-data folder. |
 | `src/main.ts` | Wires it up: single instance, no display sleep, autoplay, tray, settings window (Ctrl+Alt+Shift+V), start at login (on by default for installed builds). |
 
