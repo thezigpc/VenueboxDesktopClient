@@ -95,6 +95,11 @@ async function start() {
     corner: (id) => {
       if (locked()) askPin(id);
     },
+    changed: () => {
+      log("screens changed", { screens: screens.list() });
+      client?.sendScreens();
+      pushState();
+    },
   });
   screens.setLocked(locked());
   if (locked() && !getStartAtLogin() && app.isPackaged) setStartAtLogin(true);
@@ -136,14 +141,15 @@ async function start() {
     if (pending) clearTimeout(pending);
     // Plugging a TV fires several events (added, then metrics): settle first.
     pending = setTimeout(() => {
-      if (screens.sync()) {
+      const changed = screens.sync();
+      // A screen whose display went takes its video player with it (even while the box still
+      // lists it for the grace period).
+      for (const id of video.playingScreens()) if (!screens.present(id)) void video.close(id, "screen unplugged");
+      if (changed) {
         log("screens changed", { screens: screens.list() });
-        // A screen that's gone takes its video player with it.
-        const ids = new Set(screens.list().map((x) => x.id));
-        for (const id of video.playingScreens()) if (!ids.has(id)) void video.close(id, "screen unplugged");
         client.sendScreens();
-        pushState();
       }
+      pushState();
     }, 1000);
   };
   screen.on("display-added", displaysChanged);

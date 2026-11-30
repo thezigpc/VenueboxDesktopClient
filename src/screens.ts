@@ -48,6 +48,20 @@ const HIDE_CURSOR = "*, *::before, *::after { cursor: none !important; }";
 // touch-action combines down the tree, so elements that ask for "none" (drag games) still get it.
 const TOUCH_CSS = "html, body { touch-action: pan-x pan-y !important; overscroll-behavior: none !important; }";
 const RETRY_MS = 10_000;
+/**
+ * A display that goes away stays on the box's list this long: a TV switched off or in HDMI
+ * standby looks like an unplug on Windows, and often comes back within seconds.
+ */
+export const AWAY_GRACE_MS = 45_000;
+
+/** A screen whose display went away a moment ago: what the box sees, and what it showed. */
+interface Away {
+  screen: Screen;
+  url?: string;
+  title?: string;
+  kiosk: boolean;
+  timer: NodeJS.Timeout;
+}
 const MAX_PREVIEW_B64 = 270_000; // ≈200 KB of JPEG
 
 const guarded = new WeakSet<Electron.Session>();
@@ -64,6 +78,9 @@ export class ScreenManager {
   private closing = false;
   /** navigator.maxTouchPoints, for computers whose displays don't say which one is touch. */
   private touchPoints = 0;
+  private readonly away = new Map<string, Away>();
+  /** The list the box was last told (sync() says when it changes). */
+  private reported = "";
 
   constructor(
     private readonly o: {
@@ -74,6 +91,8 @@ export class ScreenManager {
       bigKeyboard?: boolean;
       /** Lock-down's way out: someone held a screen's top-left corner for 3 seconds. */
       corner?: (screen: string) => void;
+      /** The screen list changed by itself (a display stayed away past the grace period). */
+      changed?: () => void;
     },
   ) {
     this.touch = Boolean(o.touchMode);
@@ -141,8 +160,19 @@ export class ScreenManager {
     void tv.win.webContents.setVisualZoomLevelLimits(1, this.isTouch(tv) ? 1 : 3).catch(() => {});
   }
 
-  /** The screens as the box sees them (pixel size, refresh rate). */
+  /** The screens as the box sees them: the attached displays, plus any away for under 45 s. */
   list(): Screen[] {
+    const here = this.attached();
+    const ids = new Set(here.map((s) => s.id));
+    return [...here, ...[...this.away.values()].filter((a) => !ids.has(a.screen.id)).map((a) => a.screen)];
+  }
+
+  /** The screen's display is attached right now (not just remembered for a moment). */
+  present(id: string): boolean {
+    return this.tvs.has(id);
+  }
+
+  private attached(): Screen[] {
     const displays = this.displays();
     const names = displays.map((d, i) => displayName(d, i));
     const touch = touchScreens(displays, this.touchPoints);
@@ -186,10 +216,9 @@ export class ScreenManager {
       .slice(0, 16);
   }
 
-  /** Matches windows to the attached displays. Returns true if the screen list changed. */
+  /** Matches windows to the attached displays. Returns true if the box's screen list changed. */
   sync(): boolean {
     const displays = this.displays();
-    const before = JSON.stringify(this.listFrom(this.tvs));
     const seen = new Set<string>();
     const ids = this.ids(displays);
     displays.forEach((d, index) => {
@@ -197,8 +226,23 @@ export class ScreenManager {
       seen.add(id);
       const tv = this.tvs.get(id);
       if (!tv) {
-        this.tvs.set(id, this.create(id, d, index));
+        const created = this.create(id, d, index);
+        this.tvs.set(id, created);
         this.o.log("screen added", { id, displayId: d.id, name: displayName(d, index), bounds: d.bounds });
+        const back = this.away.get(id);
+        if (back) {
+          // Back within the grace period: the box never saw it go. Put back what it showed.
+          clearTimeout(back.timer);
+          this.away.delete(id);
+          this.o.log("screen back", { id, showing: Boolean(back.url) });
+          created.kiosk = back.kiosk;
+          this.applyTouch(created);
+          if (back.url) {
+            created.url = back.url;
+            created.title = back.title;
+            this.load(created);
+          }
+        }
       } else {
         tv.display = d;
         tv.index = index;
@@ -207,15 +251,28 @@ export class ScreenManager {
     });
     for (const [id, tv] of this.tvs) {
       if (seen.has(id)) continue;
-      this.o.log("screen removed", { id });
+      const entry = JSON.parse(this.reported || "[]").find((s: Screen) => s.id === id) as Screen | undefined;
+      this.o.log("screen removed", { id, keptForSeconds: entry ? AWAY_GRACE_MS / 1000 : 0 });
       this.tvs.delete(id); // first: its "closed" handler mustn't open it again
+      if (entry) {
+        const timer = setTimeout(() => {
+          this.away.delete(id);
+          this.o.log("screen gone", { id });
+          if (this.listChanged()) this.o.changed?.();
+        }, AWAY_GRACE_MS);
+        this.away.set(id, { screen: entry, url: tv.url, title: tv.title, kiosk: tv.kiosk, timer });
+      }
       this.destroy(tv);
     }
-    return JSON.stringify(this.listFrom(this.tvs)) !== before;
+    return this.listChanged();
   }
 
-  private listFrom(tvs: Map<string, Tv>) {
-    return [...tvs.values()].map((t) => [t.id, t.display.size, t.display.scaleFactor, t.display.displayFrequency, t.display.touchSupport, t.display.internal]);
+  /** The list differs from what the box was last told (and is now remembered as told). */
+  private listChanged(): boolean {
+    const now = JSON.stringify(this.list());
+    if (now === this.reported) return false;
+    this.reported = now;
+    return true;
   }
 
   private create(id: string, display: Display, index: number): Tv {
@@ -470,6 +527,8 @@ export class ScreenManager {
 
   closeAll() {
     this.closing = true;
+    for (const a of this.away.values()) clearTimeout(a.timer);
+    this.away.clear();
     const all = [...this.tvs.values()];
     this.tvs.clear();
     for (const tv of all) this.destroy(tv);
@@ -490,6 +549,12 @@ export class ScreenManager {
 
   show(id: string, url: string, title?: string, kiosk?: { touch?: boolean; cookie?: ScreenCookie }): boolean {
     const tv = this.tvs.get(id);
+    const away = this.away.get(id);
+    if (!tv && away && checkShowUrl(url).ok) {
+      // Its display is away for a moment: show it when it's back.
+      Object.assign(away, { url, title, kiosk: kiosk?.touch === true });
+      return true;
+    }
     if (!tv) return false;
     const check = checkShowUrl(url);
     if (!check.ok) {
@@ -536,6 +601,8 @@ export class ScreenManager {
   }
 
   off(id: string) {
+    const away = this.away.get(id);
+    if (away) away.url = away.title = undefined;
     const tv = this.tvs.get(id);
     if (!tv) return;
     this.o.log("off", { screen: id });
