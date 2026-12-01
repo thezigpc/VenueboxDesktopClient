@@ -38,6 +38,17 @@ const DEVICE_KEYS: [string, string][] = [
   ["NEXT", "next"],
   ["<", "previous"],
   ["PREV", "previous"],
+  // One volume, the PC's: mpv's own volume and mute keys change that instead (mpv stays at 100%).
+  ["9", "volume-down"],
+  ["/", "volume-down"],
+  ["0", "volume-up"],
+  ["*", "volume-up"],
+  ["m", "mute"],
+  ["VOLUME_UP", "ignore"], // a keyboard's volume keys: Windows changes its volume itself
+  ["VOLUME_DOWN", "ignore"],
+  ["MUTE", "ignore"],
+  ["WHEEL_LEFT", "ignore"],
+  ["WHEEL_RIGHT", "ignore"],
   ["f", "ignore"],
   ["MBTN_LEFT_DBL", "ignore"],
 ];
@@ -66,6 +77,11 @@ export interface VideoDeps {
   geometry: (screen: string) => Rect | undefined;
   /** The player is covering the screen (true) or has closed (false): move the kiosk window. */
   covering: (screen: string, on: boolean) => void;
+  /**
+   * A volume key: the PC's own volume (main.ts). Resolves "Volume 40%" / "Muted" for the OSD, or
+   * undefined if this computer's volume can't be set (then mpv's own volume is used).
+   */
+  volume?: (screen: string, key: "VolumeUp" | "VolumeDown" | "VolumeMute") => Promise<string | undefined>;
   timing?: Partial<Timing>;
 }
 
@@ -202,6 +218,7 @@ export class VideoPlayers {
       ...(this.d.mpvPrefixArgs ?? []),
       "--no-config", // no user config, scripts, watch-later or history files
       "--no-terminal",
+      "--volume=100", // one volume, the PC's (volume keys change that, not mpv's)
       "--idle=yes", // started empty; the link comes over IPC (loadfile), not argv
       "--force-window=immediate",
       `--geometry=${g.w}x${g.h}+${g.x}+${g.y}`, // that screen's monitor…
@@ -406,6 +423,10 @@ export class VideoPlayers {
       case "next":
       case "previous":
         return this.remote(p, name, name === "next" ? "Next…" : "Previous…");
+      case "volume-up":
+      case "volume-down":
+      case "mute":
+        return this.volume(p, name === "mute" ? "VolumeMute" : name === "volume-up" ? "VolumeUp" : "VolumeDown");
     }
   }
 
@@ -449,6 +470,24 @@ export class VideoPlayers {
         break;
       case "VolumeUp":
       case "VolumeDown":
+      case "VolumeMute":
+        await this.volume(p, key);
+        break;
+      default:
+        return true; // a key with no meaning in the player: swallow it, don't type into the page under it
+    }
+    return true;
+  }
+
+  /** The PC's volume (one volume), else mpv's own if this computer's can't be set. */
+  private async volume(p: Player, key: "VolumeUp" | "VolumeDown" | "VolumeMute") {
+    const text = await this.d.volume?.(p.screen, key);
+    if (p.done) return;
+    if (text) return this.osd(p, text, 1200);
+    const cmd = (c: unknown[]) => p.ipc.command(c).catch(() => undefined);
+    switch (key) {
+      case "VolumeUp":
+      case "VolumeDown":
         await cmd(["add", "volume", key === "VolumeUp" ? 5 : -5]);
         await this.osd(p, `Volume ${Math.round(Number((await cmd(["get_property", "volume"])) ?? 0))}%`, 1200);
         break;
@@ -456,10 +495,7 @@ export class VideoPlayers {
         await cmd(["cycle", "mute"]);
         await this.osd(p, (await cmd(["get_property", "mute"])) === true ? "Muted" : "Sound on", 1200);
         break;
-      default:
-        return true; // a key with no meaning in the player: swallow it, don't type into the page under it
     }
-    return true;
   }
 
   private openMenu(p: Player, section: "audio" | "subtitle") {

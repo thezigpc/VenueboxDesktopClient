@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'">
+<title>Volume</title>
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; cursor: none; }
+  body { display: flex; align-items: flex-end; justify-content: center; font-family: "Segoe UI", system-ui, -apple-system, sans-serif; }
+  #box { margin-bottom: 9vh; background: rgba(10, 10, 14, 0.85); color: #fff; border-radius: 2vh; padding: 2.2vh 4vh; display: flex; align-items: center; gap: 3vh; font-size: 4.5vh; font-weight: 600; transition: opacity 0.25s; }
+  #box.hide { opacity: 0; }
+  #bar { width: 36vh; height: 1.6vh; border-radius: 1vh; background: rgba(255, 255, 255, 0.25); overflow: hidden; }
+  #fill { height: 100%; width: 0; background: #f5a82b; transition: width 0.12s; }
+  #box.muted #fill { background: rgba(255, 255, 255, 0.5); }
+  #t { min-width: 26vh; }
+</style>
+</head>
+<body><div id="box" class="hide"><span id="t"></span><div id="bar"><div id="fill"></div></div></div><script src="volume.js"></script></body>
+</html>

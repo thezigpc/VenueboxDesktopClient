@@ -18,6 +18,7 @@ import { ScreenManager, type StatusView } from "./screens";
 import { Store } from "./store";
 import { Updater, type UpdateState } from "./updater";
 import { VideoPlayers } from "./video";
+import { isVolumeKey, SystemVolume, volumeText, type VolumeKey } from "./volume";
 import { isHdrColorSpace, PROBE_SCRIPT, videoCaps, type DecodeProbe } from "./video-caps";
 
 const STATIC = join(__dirname, "..", "..", "static");
@@ -143,6 +144,7 @@ async function start() {
     log,
     geometry: (s) => screens.videoRect(s),
     covering: (s, on) => screens.coverForVideo(s, on),
+    volume: (s, key) => volumeKey(s, key),
   });
   caps = video.available ? await probeVideoCaps() : undefined;
   log("video player", video.available ? { caps } : { available: false });
@@ -308,11 +310,28 @@ app.on("window-all-closed", () => {});
 app.on("before-quit", () => {
   screens?.allowClose(); // lock-down keeps screens open, but not against Quit or an update
   video?.killAll();
+  systemVolume.stop();
   client?.stop();
   screens?.closeAll();
 });
 
 // ---------------------------------------------------------------- box → screens
+
+const systemVolume = new SystemVolume(log);
+
+/**
+ * A volume key from the remote: the PC's output volume one step up/down, or mute. Shows it on
+ * that screen (the video player shows it itself) and on the box (state detail). Undefined: this
+ * computer's volume can't be set (the caller falls back to the page's or mpv's own).
+ */
+async function volumeKey(screen: string, key: VolumeKey): Promise<string | undefined> {
+  const v = await systemVolume.key(key);
+  if (!v) return undefined;
+  const text = volumeText(v);
+  if (!video.isPlaying(screen)) screens.showVolume(screen, text, v.level, v.muted);
+  screens.setVolumeNote(text);
+  return text;
+}
 
 function onMessage(m: BoxMsg) {
   switch (m.type) {
@@ -326,10 +345,14 @@ function onMessage(m: BoxMsg) {
       void video.handle(m);
       break;
     case "key":
-      // Box 0.29.0: the remote on the TVs page. The video player first, else the page.
-      void video.remoteKey(m.screen, m.key).then((used) => {
-        if (!used && !screens.pageKey(m.screen, m.key)) log("remote key not used", { screen: m.screen, key: m.key });
-      });
+      // Box 0.29.0: the remote on the TVs page. The video player first, else the page. Volume
+      // keys change the PC's own volume either way (one volume: mpv stays at 100%).
+      void (async () => {
+        const key = m.key;
+        if (await video.remoteKey(m.screen, key)) return;
+        if (isVolumeKey(key) && (await volumeKey(m.screen, key))) return;
+        if (!screens.pageKey(m.screen, key)) log("remote key not used", { screen: m.screen, key });
+      })();
       break;
     case "show":
       // A new page closes the video player. The same page again (the box re-sends what each

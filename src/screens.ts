@@ -40,6 +40,12 @@ interface Tv {
   kiosk: boolean;
   /** Counts shows: a cookie that's still being set doesn't load a page the box replaced. */
   seq: number;
+  /** The volume overlay over this screen (made on the first volume key, then reused). */
+  volumeWin?: BrowserWindow;
+  volumeHide?: NodeJS.Timeout;
+  /** The latest volume to show: presses while the overlay is still loading show only this. */
+  volumeCall?: string;
+  volumeReady?: boolean;
 }
 
 const STATIC = join(__dirname, "..", "..", "static");
@@ -78,6 +84,8 @@ export class ScreenManager {
   private closing = false;
   /** navigator.maxTouchPoints, for computers whose displays don't say which one is touch. */
   private touchPoints = 0;
+  private volumeNote?: string;
+  private volumeReport?: NodeJS.Timeout;
   private readonly away = new Map<string, Away>();
   /** The list the box was last told (sync() says when it changes). */
   private reported = "";
@@ -437,8 +445,8 @@ export class ScreenManager {
 
   /**
    * Box 0.29.0: a remote key from the box with no video playing: that key in the screen's page.
-   * Back is Escape, Select is Enter; Play/Rev/Fwd are the media keys. VolumeMute mutes the page;
-   * volume up/down only mean something in the video player.
+   * Back is Escape, Select is Enter; Play/Rev/Fwd are the media keys. Volume keys normally set
+   * the PC's volume (main.ts); only if that can't work does VolumeMute mute the page here.
    */
   pageKey(id: string, key: string): boolean {
     const tv = this.tvs.get(id);
@@ -521,6 +529,8 @@ export class ScreenManager {
 
   private destroy(tv: Tv) {
     if (tv.retry) clearTimeout(tv.retry);
+    if (tv.volumeHide) clearTimeout(tv.volumeHide);
+    if (tv.volumeWin && !tv.volumeWin.isDestroyed()) tv.volumeWin.destroy();
     if (tv.hang) clearTimeout(tv.hang);
     if (!tv.win.isDestroyed()) tv.win.destroy();
   }
@@ -619,6 +629,56 @@ export class ScreenManager {
     else this.render(tv);
   }
 
+  /**
+   * The PC's volume after a remote key: "Volume 40%" with a bar, at the bottom of that screen,
+   * for 1.5 s. One window per screen, reused, so holding the button doesn't flicker.
+   */
+  showVolume(id: string, text: string, level: number, muted: boolean) {
+    const tv = this.tvs.get(id);
+    if (!tv || tv.win.isDestroyed()) return;
+    const call = `window.show && window.show(${JSON.stringify(text)}, ${Number(level) || 0}, ${muted === true})`;
+    tv.volumeCall = call;
+    // Hidden again once the page has faded it out (a hidden window costs nothing on screen).
+    const hideLater = () => {
+      if (tv.volumeHide) clearTimeout(tv.volumeHide);
+      tv.volumeHide = setTimeout(() => {
+        if (tv.volumeWin && !tv.volumeWin.isDestroyed()) tv.volumeWin.hide();
+      }, 2000);
+    };
+    let w = tv.volumeWin;
+    if (!w || w.isDestroyed()) {
+      w = new BrowserWindow({
+        parent: tv.win,
+        ...tv.win.getBounds(),
+        frame: false,
+        transparent: true,
+        focusable: false,
+        skipTaskbar: true,
+        alwaysOnTop: true,
+        show: false,
+        hasShadow: false,
+        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+      });
+      w.setIgnoreMouseEvents(true);
+      w.setAlwaysOnTop(true, "screen-saver", 1);
+      tv.volumeWin = w;
+      tv.volumeReady = false;
+      const win = w;
+      void win.loadFile(join(STATIC, "volume.html")).then(() => {
+        if (win.isDestroyed()) return;
+        tv.volumeReady = true;
+        win.showInactive();
+        void win.webContents.executeJavaScript(tv.volumeCall ?? call).catch(() => {});
+        hideLater();
+      });
+    } else if (tv.volumeReady) {
+      w.setBounds(tv.win.getBounds());
+      if (!w.isVisible()) w.showInactive();
+      void w.webContents.executeJavaScript(call).catch(() => {});
+    }
+    hideLater();
+  }
+
   /** Flashes the screen's name over whatever it shows (which TV is which). */
   identify(id: string, label?: string) {
     const tv = this.tvs.get(id);
@@ -714,8 +774,23 @@ export class ScreenManager {
     this.report(tv);
   }
 
+  /**
+   * The PC's volume as the box shows it in each screen's status detail ("Volume 40%"), when
+   * there's nothing else to say there. Sent once the button is let go, not on every repeat.
+   */
+  setVolumeNote(text: string) {
+    if (text === this.volumeNote) return;
+    this.volumeNote = text;
+    if (this.volumeReport) clearTimeout(this.volumeReport);
+    this.volumeReport = setTimeout(() => {
+      this.volumeReport = undefined;
+      for (const tv of this.tvs.values()) if (!tv.detail) this.report(tv);
+    }, 600);
+  }
+
   private report(tv: Tv) {
-    this.o.report({ type: "state", screen: tv.id, showing: tv.url ?? "", status: tv.url ? tv.state : "off", ...(tv.detail ? { detail: tv.detail } : {}) });
+    const detail = tv.detail ?? this.volumeNote;
+    this.o.report({ type: "state", screen: tv.id, showing: tv.url ?? "", status: tv.url ? tv.state : "off", ...(detail ? { detail } : {}) });
   }
 }
 

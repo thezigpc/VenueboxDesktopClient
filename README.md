@@ -62,6 +62,7 @@ Flags and environment:
 | `src/video.ts`, `src/mpv-ipc.ts`, `src/video-caps.ts`, `src/video-tracks.ts` | The video player: one mpv per screen while it plays, driven over JSON IPC; every `video` op gets one `video-reply`, `video-state` when it changes by itself (10 s progress while playing). What `hello.video` declares. Tested with a fake mpv (`test/fake-mpv.ts`). |
 | `src/screens.ts` | One frameless, full-screen, always-on-top window per display; `show`/`off`/`reload`/`identify`/`preview`; reports `state`; retries failed loads, restarts crashed or hung pages; hotplug. |
 | `src/kiosk.ts`, `src/screen-preload.ts`, `static/pin.*` | Kiosks (box 0.36.0): which screens have a touchscreen, the screen cookie for Electron, the lock-down PIN (scrypt, wrong-PIN back-off); the preload sets GameKit's flags, drops input on TVs nobody touches and watches the corner. |
+| `src/volume.ts`, `static/volume.*` | The PC's output volume for the remote's volume keys (Windows Core Audio helper, macOS, Linux) and the on-screen level. |
 | `src/screen-ids.ts` | Screen ids that survive Windows renumbering monitors (sleep, docks, drivers, Remote Desktop): the primary display is `main`, a built-in panel otherwise `internal`, other monitors `x-` + a hash of their name (`-2`… for identical ones, left to right). |
 | `src/store.ts` | `config.json` + `token.dat` (Electron `safeStorage`: DPAPI / Keychain / keyring) in the app's user-data folder. |
 | `src/main.ts` | Wires it up: single instance, no display sleep, autoplay, tray, settings window (Ctrl+Alt+Shift+V), start at login (on by default for installed builds). |
@@ -89,6 +90,14 @@ closes it (or stops the video), Space pauses, ←→ seek, **>** / **<** and the
 for the next / previous episode. The box's remote (TVs page): ↑↓ open and move in the menu,
 Select picks (or pauses), ←→ seek 10 s, volume and mute, Home stops. With no video playing,
 the remote's keys go into that screen's page (arrows, Enter, Escape, media keys).
+
+**Volume** (0.8.0): the remote's 🔉 🔊 🔇 set the PC's own output volume (the speakers the
+venue hears), on any page and during a movie: one volume, mpv stays at 100%. Each press is 4%
+(holding the button repeats), volume up unmutes, and the screen shows "Volume 40%" with a bar
+for a moment (the movie shows it on its OSD). The box sees the level in the screen's status.
+Windows uses Core Audio on the default output device in a hidden PowerShell helper (started on
+the first key, about a second); macOS uses `osascript`, Linux `wpctl` or `pactl` (not tried yet).
+In the player, mpv's own volume keys (9 0 / * m) change the PC's volume too.
 
 **Touch screens and kiosks** (box 0.36.0+). A touchscreen this PC drives (a touchscreen laptop,
 an all-in-one) can be a **kiosk**, such as the check-in screen:
