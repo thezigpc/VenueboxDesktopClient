@@ -3,6 +3,7 @@
 
 import { BrowserWindow, ipcMain, screen, type Display } from "electron";
 import { join } from "node:path";
+import { captionFrame, captionScript, CAPTION_FADE_MS, isClear, type CaptionFrame } from "./captions";
 import { cookieLog, toElectronCookie, touchScreens } from "./kiosk";
 import { screenIds } from "./screen-ids";
 import type { Screen, ScreenCookie, StateMsg } from "./protocol";
@@ -46,6 +47,9 @@ interface Tv {
   /** The latest volume to show: presses while the overlay is still loading show only this. */
   volumeCall?: string;
   volumeReady?: boolean;
+  /** Box 0.40.0: the live captions drawn now (kept in memory only, for a page that reloads). */
+  caption?: CaptionFrame;
+  captionTimer?: NodeJS.Timeout;
 }
 
 const STATIC = join(__dirname, "..", "..", "static");
@@ -348,6 +352,8 @@ export class ScreenManager {
       if (this.isTouch(tv)) void wc.insertCSS(TOUCH_CSS).catch(() => {});
       else void wc.insertCSS(HIDE_CURSOR).catch(() => {});
       this.applyZoom(tv);
+      // A page loaded while captions are up: draw them there too, for what's left of the 8 s.
+      if (tv.caption) this.drawCaption(tv, tv.caption, CAPTION_FADE_MS - (Date.now() - tv.caption.at));
     });
     // Zoom is kept per site: set it again for each new document, and when the size changes.
     wc.on("did-navigate", () => this.applyZoom(tv));
@@ -530,6 +536,7 @@ export class ScreenManager {
   private destroy(tv: Tv) {
     if (tv.retry) clearTimeout(tv.retry);
     if (tv.volumeHide) clearTimeout(tv.volumeHide);
+    if (tv.captionTimer) clearTimeout(tv.captionTimer);
     if (tv.volumeWin && !tv.volumeWin.isDestroyed()) tv.volumeWin.destroy();
     if (tv.hang) clearTimeout(tv.hang);
     if (!tv.win.isDestroyed()) tv.win.destroy();
@@ -610,11 +617,46 @@ export class ScreenManager {
     }
   }
 
+  /**
+   * Box 0.40.0: a caption message (the whole state). Draws the bar over the page (or hands the
+   * page the event), and takes it away on clear, on nothing to show, and 8 s after the last one.
+   * Never logs the text. Under a full-screen video the bar is hidden by the player.
+   */
+  caption(id: string, msg: { lines?: unknown; partial?: unknown; clear?: unknown }) {
+    const tv = this.tvs.get(id);
+    if (!tv) return;
+    const frame = captionFrame(msg);
+    if (tv.captionTimer) clearTimeout(tv.captionTimer);
+    tv.captionTimer = undefined;
+    if (isClear(frame)) {
+      const had = Boolean(tv.caption);
+      tv.caption = undefined;
+      this.drawCaption(tv, frame);
+      if (had) this.o.log("captions cleared", { screen: id });
+      return;
+    }
+    if (!tv.caption) this.o.log("captions showing", { screen: id });
+    tv.caption = frame;
+    this.drawCaption(tv, frame);
+    tv.captionTimer = setTimeout(() => {
+      tv.captionTimer = undefined;
+      tv.caption = undefined;
+      this.drawCaption(tv, captionFrame({ clear: true }));
+      this.o.log("captions faded", { screen: id });
+    }, CAPTION_FADE_MS);
+  }
+
+  private drawCaption(tv: Tv, frame: CaptionFrame, fadeMs = CAPTION_FADE_MS) {
+    if (tv.win.isDestroyed() || fadeMs <= 0) return;
+    void tv.win.webContents.executeJavaScript(captionScript(frame, fadeMs)).catch(() => {});
+  }
+
   off(id: string) {
     const away = this.away.get(id);
     if (away) away.url = away.title = undefined;
     const tv = this.tvs.get(id);
     if (!tv) return;
+    if (tv.caption) this.caption(id, { clear: true });
     this.o.log("off", { screen: id });
     tv.url = undefined;
     tv.title = undefined;

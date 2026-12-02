@@ -358,6 +358,7 @@ export class BoxClient {
             ...(video ? { video } : {}),
             ...(keys?.length ? { keys } : {}),
             ...(wake ? { wake } : {}),
+            captions: true,
           } satisfies ClientMsg),
         );
       });

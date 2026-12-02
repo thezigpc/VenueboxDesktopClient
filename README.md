@@ -63,6 +63,7 @@ Flags and environment:
 | `src/screens.ts` | One frameless, full-screen, always-on-top window per display; `show`/`off`/`reload`/`identify`/`preview`; reports `state`; retries failed loads, restarts crashed or hung pages; hotplug. |
 | `src/kiosk.ts`, `src/screen-preload.ts`, `static/pin.*` | Kiosks (box 0.36.0): which screens have a touchscreen, the screen cookie for Electron, the lock-down PIN (scrypt, wrong-PIN back-off); the preload sets GameKit's flags, drops input on TVs nobody touches and watches the corner. |
 | `src/volume.ts`, `static/volume.*` | The PC's output volume for the remote's volume keys (Windows Core Audio helper, macOS, Linux) and the on-screen level. |
+| `src/captions.ts` | Live captions (box 0.40.0): the frame from a `caption` message and the script that dispatches the page event and draws the bar (mirrors the box's own). |
 | `src/screen-ids.ts` | Screen ids that survive Windows renumbering monitors (sleep, docks, drivers, Remote Desktop): the primary display is `main`, a built-in panel otherwise `internal`, other monitors `x-` + a hash of their name (`-2`… for identical ones, left to right). |
 | `src/store.ts` | `config.json` + `token.dat` (Electron `safeStorage`: DPAPI / Keychain / keyring) in the app's user-data folder. |
 | `src/main.ts` | Wires it up: single instance, no display sleep, autoplay, tray, settings window (Ctrl+Alt+Shift+V), start at login (on by default for installed builds). |
@@ -98,6 +99,15 @@ for a moment (the movie shows it on its OSD). The box sees the level in the scre
 Windows uses Core Audio on the default output device in a hidden PowerShell helper (started on
 the first key, about a second); macOS uses `osascript`, Linux `wpctl` or `pactl` (not tried yet).
 In the player, mpv's own volume keys (9 0 / * m) change the PC's volume too.
+
+**Live captions** (0.9.0, box 0.40.0+): hello says `captions: true`, and each `caption`
+message (the whole state) draws a bar over the bottom of that screen's page: the last 2 lines,
+or the last line and the line in progress (dimmer), about 3.3% of the screen width, one line
+each. It goes on `clear`, on an empty message, on `off`, and 8 s after the last message, and
+comes back if the page reloads within that time. The page always gets the
+`bargames:caption` window event; a page with `<html data-bargames-captions="place">` places
+captions itself and gets no bar. A movie playing full screen covers the bar. The text is never
+logged or stored (`src/captions.ts`).
 
 **Touch screens and kiosks** (box 0.36.0+). A touchscreen this PC drives (a touchscreen laptop,
 an all-in-one) can be a **kiosk**, such as the check-in screen:

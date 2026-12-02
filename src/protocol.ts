@@ -91,6 +91,8 @@ export interface HelloMsg {
   keys?: string[];
   /** Box 0.39.0: Wake-on-LAN. Physical adapters' MACs, "aa:bb:cc:dd:ee:ff", at most 8 ([] clears them). */
   wake?: { macs: string[] };
+  /** Box 0.40.0: this client draws live captions ("caption" messages). */
+  captions?: boolean;
 }
 export interface ScreensMsg {
   type: "screens";
@@ -199,6 +201,8 @@ export type BoxMsg =
   | { type: "key"; screen: string; key: string }
   /** Box 0.36.0: a fresh cookie for what's showing (every 6 h): set it, don't reload. */
   | { type: "cookie"; screen: string; cookie: ScreenCookie }
+  /** Box 0.40.0: live captions for a screen; the whole state each time. Never log or store the text. */
+  | { type: "caption"; screen: string; lines: string[]; partial?: string; clear?: boolean }
   | { type: "off"; screen: string }
   | { type: "reload"; screen: string }
   | { type: "identify"; screen: string; label: string }

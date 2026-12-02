@@ -385,6 +385,10 @@ function onMessage(m: BoxMsg) {
     case "identify":
       screens.identify(m.screen, m.label);
       break;
+    case "caption":
+      // Box 0.40.0: live captions. Never log the text.
+      screens.caption(m.screen, m);
+      break;
     case "preview":
       screens.preview(m.screen).then(
         (jpeg) => client.send({ type: "preview", requestId: m.requestId, screen: m.screen, jpeg }),
