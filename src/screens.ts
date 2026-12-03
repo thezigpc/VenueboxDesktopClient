@@ -62,6 +62,8 @@ const HIDE_CURSOR = "*, *::before, *::after { cursor: none !important; }";
 // touch-action combines down the tree, so elements that ask for "none" (drag games) still get it.
 const TOUCH_CSS = "html, body { touch-action: pan-x pan-y !important; overscroll-behavior: none !important; }";
 const RETRY_MS = 10_000;
+/** The longest setTimeout can wait (2^31-1 ms, ~24.8 days). */
+const MAX_TIMER_MS = 2_147_483_647;
 /**
  * A display that goes away stays on the box's list this long: a TV switched off or in HDMI
  * standby looks like an unplug on Windows, and often comes back within seconds.
@@ -678,6 +680,12 @@ export class ScreenManager {
     tv.announcement = a;
     this.drawAnnouncement(tv, a);
     if (!a.until) return;
+    // setTimeout can't wait past ~24.8 days (it fires at once): check again then.
+    const wait = a.until - Date.now();
+    if (wait > MAX_TIMER_MS) {
+      tv.announcementTimer = setTimeout(() => this.announcementTick(tv), MAX_TIMER_MS);
+      return;
+    }
     tv.announcementTimer = setTimeout(() => {
       tv.announcementTimer = undefined;
       tv.announcement = undefined;
@@ -686,9 +694,28 @@ export class ScreenManager {
     }, a.until - Date.now());
   }
 
+  /** A far-off end time: wait again, or end it now. */
+  private announcementTick(tv: Tv) {
+    tv.announcementTimer = undefined;
+    const a = tv.announcement;
+    if (!a) return;
+    const wait = a.until - Date.now();
+    tv.announcementTimer = setTimeout(() => {
+      if (wait > MAX_TIMER_MS) return this.announcementTick(tv);
+      tv.announcementTimer = undefined;
+      tv.announcement = undefined;
+      this.drawAnnouncement(tv, null);
+      this.o.log("announcement ended", { screen: tv.id });
+    }, Math.max(0, Math.min(wait, MAX_TIMER_MS)));
+  }
+
   private drawAnnouncement(tv: Tv, a: Announcement | null) {
     if (tv.win.isDestroyed()) return;
-    void tv.win.webContents.executeJavaScript(announcementScript(a)).catch(() => {});
+    // No page showing (our own status, error or black view): nothing; it's drawn when a page loads.
+    if (a && tv.local) return;
+    // The page's own timer can't wait past ~24.8 days either: beyond that, the app's timer ends it.
+    const page = a && a.until - Date.now() > MAX_TIMER_MS ? { ...a, until: 0 } : a;
+    void tv.win.webContents.executeJavaScript(announcementScript(page)).catch(() => {});
   }
 
   off(id: string) {
