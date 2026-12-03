@@ -206,7 +206,7 @@ export type BoxMsg =
   /** Box 0.40.0: live captions for a screen; the whole state each time. Never log or store the text. */
   | { type: "caption"; screen: string; lines: string[]; partial?: string; clear?: boolean }
   /** Box 0.47.0: an announcement staff aimed at this screen; the whole state each time. Never log the text. */
-  | { type: "announcement"; screen: string; text?: string; position?: "top" | "bottom"; until?: string; colors?: { background?: string; text?: string }; clear?: boolean }
+  | { type: "announcement"; screen: string; text?: string; position?: "top" | "bottom"; until?: string; remaining?: number; colors?: { background?: string; text?: string }; clear?: boolean }
   | { type: "off"; screen: string }
   | { type: "reload"; screen: string }
   | { type: "identify"; screen: string; label: string }

@@ -23,6 +23,10 @@ test("cleanAnnouncement: clear, no text or a past until take it down; until is k
     assert.equal(cleanAnnouncement(m, NOW), null, JSON.stringify(m));
   assert.equal(cleanAnnouncement({ text: "a", until: "2026-12-03T02:00:00.000Z" }, NOW)?.until, NOW + 3_600_000);
   assert.equal(cleanAnnouncement({ text: "a", until: "soon" }, NOW)?.until, 0);
+  // Box 0.47.1: seconds left win over a wrong clock's `until`.
+  assert.equal(cleanAnnouncement({ text: "a", until: "2020-01-01T00:00:00.000Z", remaining: 600 }, NOW)?.until, NOW + 600_000);
+  assert.equal(cleanAnnouncement({ text: "a", remaining: 0 }, NOW), null);
+  assert.equal(cleanAnnouncement({ text: "a", remaining: -5, until: "2026-12-03T02:00:00.000Z" }, NOW)?.until, NOW + 3_600_000);
 });
 
 test("announcementScript: text only as JSON data, no literal </script>, null takes it down", () => {

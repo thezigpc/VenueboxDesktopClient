@@ -662,7 +662,7 @@ export class ScreenManager {
    * Box 0.47.0: an announcement message (the whole state) for this screen. The bar stays across
    * pages and goes on clear, at `until`, and on off. Never logs the text.
    */
-  announcement(id: string, msg: { text?: unknown; position?: unknown; until?: unknown; colors?: unknown; clear?: unknown }) {
+  announcement(id: string, msg: { text?: unknown; position?: unknown; until?: unknown; remaining?: unknown; colors?: unknown; clear?: unknown }) {
     const tv = this.tvs.get(id);
     if (!tv) return;
     const a = cleanAnnouncement(msg);

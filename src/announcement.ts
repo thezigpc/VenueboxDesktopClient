@@ -30,9 +30,11 @@ function color(value: unknown, fallback: string): string {
 }
 
 /** What to draw for an announcement message; null = take it down (clear, no text, or past `until`). */
-export function cleanAnnouncement(msg: { text?: unknown; position?: unknown; until?: unknown; colors?: unknown; clear?: unknown }, now = Date.now()): Announcement | null {
+export function cleanAnnouncement(msg: { text?: unknown; position?: unknown; until?: unknown; remaining?: unknown; colors?: unknown; clear?: unknown }, now = Date.now()): Announcement | null {
   const text = cleanText(msg.text);
-  const until = (typeof msg.until === "string" && Date.parse(msg.until)) || 0;
+  // Box 0.47.1: `remaining` (seconds left when sent) wins over `until`, which needs this PC's clock to be right.
+  const left = typeof msg.remaining === "number" && Number.isFinite(msg.remaining) && msg.remaining >= 0 ? msg.remaining : undefined;
+  const until = left !== undefined ? now + Math.round(left * 1000) : (typeof msg.until === "string" && Date.parse(msg.until)) || 0;
   if (msg.clear === true || !text || (until && until <= now)) return null;
   const colors = (msg.colors ?? {}) as { background?: unknown; text?: unknown };
   return { text, bottom: msg.position === "bottom", until, bg: color(colors.background, DEFAULT_BG), fg: color(colors.text, DEFAULT_FG) };
