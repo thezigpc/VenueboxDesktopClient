@@ -95,6 +95,8 @@ export interface HelloMsg {
   captions?: boolean;
   /** Box 0.47.0: this client draws announcements aimed at its screens. */
   announcements?: boolean;
+  /** Box 0.48.0: it draws those announcements over a video it plays, too. */
+  announcementsOverVideo?: boolean;
 }
 export interface ScreensMsg {
   type: "screens";

@@ -32,6 +32,9 @@ test("pairs, says hello, gets welcome and commands, reports state", async () => 
     assert.equal(hello.v, 1);
     assert.equal(hello.token, TOKEN);
     assert.deepEqual(hello.deliveries, ["native-url"]);
+    assert.equal(hello.captions, true);
+    assert.equal(hello.announcements, true);
+    assert.equal(hello.announcementsOverVideo, true, "box 0.48.0: bars over a video too");
     assert.equal(hello.screens.length, 2);
     const st = c.client.current;
     assert.ok(st.phase === "connected" && st.labels["2"] === "Bar PC · Right HDMI");

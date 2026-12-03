@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { announcementScript, cleanAnnouncement } from "../src/announcement";
+import { announcementLayers, announcementScript, cleanAnnouncement } from "../src/announcement";
 
 const NOW = Date.parse("2026-12-03T01:00:00.000Z");
 
@@ -36,4 +36,13 @@ test("announcementScript: text only as JSON data, no literal </script>, null tak
   assert.ok(!s.includes("</script>") && s.includes("\\u003c/script>"));
   assert.ok(!s.includes("innerHTML"));
   assert.ok(announcementScript(null).endsWith("})(null)"));
+});
+
+test("announcementLayers: the page whenever a page shows, above the player while a video plays", () => {
+  const a = cleanAnnouncement({ text: "Bingo at 9" }, NOW);
+  assert.deepEqual(announcementLayers(a, false, true), { page: true, overlay: false });
+  assert.deepEqual(announcementLayers(a, true, true), { page: true, overlay: true }, "the page copy waits under the video");
+  assert.deepEqual(announcementLayers(a, true, false), { page: false, overlay: true }, "a video over our own view");
+  assert.deepEqual(announcementLayers(a, false, false), { page: false, overlay: false }, "no page showing: nothing");
+  assert.deepEqual(announcementLayers(null, true, true), { page: false, overlay: false });
 });

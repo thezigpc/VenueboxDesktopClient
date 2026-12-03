@@ -3,7 +3,7 @@
 
 import { BrowserWindow, ipcMain, screen, type Display } from "electron";
 import { join } from "node:path";
-import { announcementScript, cleanAnnouncement, type Announcement } from "./announcement";
+import { announcementLayers, announcementScript, cleanAnnouncement, type Announcement } from "./announcement";
 import { captionFrame, captionScript, CAPTION_FADE_MS, isClear, type CaptionFrame } from "./captions";
 import { cookieLog, toElectronCookie, touchScreens } from "./kiosk";
 import { screenIds } from "./screen-ids";
@@ -54,6 +54,13 @@ interface Tv {
   /** Box 0.47.0: the announcement up on this screen (in memory only, for a page that reloads). */
   announcement?: Announcement;
   announcementTimer?: NodeJS.Timeout;
+  /** Box 0.48.0: a video plays over this screen (coverForVideo). */
+  video: boolean;
+  /** The announcement bar above the video player: a bar-sized window, never focusable. */
+  annWin?: BrowserWindow;
+  annReady?: Promise<void>;
+  annSeq: number;
+  annRaise?: NodeJS.Timeout;
 }
 
 const STATIC = join(__dirname, "..", "..", "static");
@@ -109,6 +116,11 @@ export class ScreenManager {
       bigKeyboard?: boolean;
       /** Lock-down's way out: someone held a screen's top-left corner for 3 seconds. */
       corner?: (screen: string) => void;
+      /**
+       * Box 0.48.0: an announcement bar is over this screen's video at the top, this fraction of
+       * the screen high (0: none, or at the bottom), so the player's own messages move below it.
+       */
+      annOverVideo?: (screen: string, topFraction: number) => void;
       /** The screen list changed by itself (a display stayed away past the grace period). */
       changed?: () => void;
     },
@@ -318,7 +330,7 @@ export class ScreenManager {
         nodeIntegrationInSubFrames: true,
       },
     });
-    const tv: Tv = { id, display, win, state: "off", index, local: true, kiosk: false, seq: 0 };
+    const tv: Tv = { id, display, win, state: "off", index, local: true, kiosk: false, seq: 0, video: false, annSeq: 0 };
     const wc = win.webContents;
     wc.setWindowOpenHandler(() => ({ action: "deny" })); // no pop-ups, touch mode or not
     this.applyTouch(tv);
@@ -504,7 +516,11 @@ export class ScreenManager {
   /** The video player covers this screen (on) or closed (off): step the TV window aside / back. */
   coverForVideo(id: string, on: boolean) {
     const tv = this.tvs.get(id);
-    if (!tv || tv.win.isDestroyed() || this.o.windowed) return;
+    if (!tv || tv.win.isDestroyed()) return;
+    tv.video = on;
+    // Box 0.48.0: an announcement moves above the player (and back to the page only).
+    void this.syncAnnouncementOverlay(tv);
+    if (this.o.windowed) return;
     if (on) {
       // mpv is --ontop; ours must not fight it for the top. The page keeps running underneath.
       tv.win.setAlwaysOnTop(false);
@@ -546,6 +562,8 @@ export class ScreenManager {
     if (tv.volumeHide) clearTimeout(tv.volumeHide);
     if (tv.captionTimer) clearTimeout(tv.captionTimer);
     if (tv.announcementTimer) clearTimeout(tv.announcementTimer);
+    if (tv.annRaise) clearInterval(tv.annRaise);
+    if (tv.annWin && !tv.annWin.isDestroyed()) tv.annWin.destroy();
     if (tv.volumeWin && !tv.volumeWin.isDestroyed()) tv.volumeWin.destroy();
     if (tv.hang) clearTimeout(tv.hang);
     if (!tv.win.isDestroyed()) tv.win.destroy();
@@ -711,11 +729,95 @@ export class ScreenManager {
 
   private drawAnnouncement(tv: Tv, a: Announcement | null) {
     if (tv.win.isDestroyed()) return;
+    void this.syncAnnouncementOverlay(tv);
     // No page showing (our own status, error or black view): nothing; it's drawn when a page loads.
-    if (a && tv.local) return;
+    if (a && !announcementLayers(a, tv.video, !tv.local).page) return;
     // The page's own timer can't wait past ~24.8 days either: beyond that, the app's timer ends it.
     const page = a && a.until - Date.now() > MAX_TIMER_MS ? { ...a, until: 0 } : a;
     void tv.win.webContents.executeJavaScript(announcementScript(page)).catch(() => {});
+  }
+
+  /**
+   * Box 0.48.0: the bar above a playing video. A window just the bar's size at the top or bottom
+   * edge of the screen, drawn by the same script as the page (same look, at the page's zoom), kept
+   * above mpv (--ontop), never focusable and ignoring the mouse, so the player and the remote are
+   * untouched. Hidden when the video ends (the page has its own copy) or the bar goes.
+   */
+  private async syncAnnouncementOverlay(tv: Tv) {
+    const seq = ++tv.annSeq;
+    const a = tv.announcement ?? null;
+    const hide = () => {
+      if (tv.annRaise) clearInterval(tv.annRaise);
+      tv.annRaise = undefined;
+      if (tv.annWin && !tv.annWin.isDestroyed() && tv.annWin.isVisible()) tv.annWin.hide();
+      this.o.annOverVideo?.(tv.id, 0);
+    };
+    if (!a || !announcementLayers(a, tv.video, !tv.local).overlay || tv.win.isDestroyed()) return hide();
+    const w = this.annOverlayWindow(tv);
+    await tv.annReady;
+    if (seq !== tv.annSeq || w.isDestroyed()) return;
+    const area = this.o.windowed ? tv.win.getContentBounds() : tv.display.bounds;
+    const zoom = tv.viewport?.zoom ?? 1;
+    w.webContents.setZoomFactor(zoom);
+    // The bar's height depends only on the width (it wraps): lay it out at full width, measure, fit.
+    const cur = w.getBounds();
+    if (cur.width !== area.width || cur.x !== area.x) w.setBounds({ x: area.x, y: area.y, width: area.width, height: Math.max(cur.height, 40) });
+    const css = (await w.webContents.executeJavaScript(`${announcementScript(a.until && a.until - Date.now() > MAX_TIMER_MS ? { ...a, until: 0 } : a)};(function(){var e=document.getElementById("bargames-tv-announcement");return e?e.getBoundingClientRect().height:0})()`).catch(() => 0)) as number;
+    if (seq !== tv.annSeq || w.isDestroyed()) return;
+    if (!css) return hide();
+    const h = Math.ceil(css * zoom);
+    const bounds = { x: area.x, y: a.bottom ? area.y + area.height - h : area.y, width: area.width, height: h };
+    const now = w.getBounds();
+    if (now.x !== bounds.x || now.y !== bounds.y || now.width !== bounds.width || now.height !== bounds.height) w.setBounds(bounds);
+    const raise = () => {
+      if (w.isDestroyed()) return;
+      w.setAlwaysOnTop(true, "screen-saver", 2);
+      w.moveTop();
+    };
+    if (!w.isVisible()) w.showInactive();
+    raise();
+    // mpv goes full screen just after it starts: stay above it.
+    if (!tv.annRaise) tv.annRaise = setInterval(raise, 2000);
+    this.o.annOverVideo?.(tv.id, a.bottom ? 0 : h / area.height);
+  }
+
+  /** mpv raised its window (the picture appeared or resized): the bar goes back above it. */
+  raiseOverVideo(id: string) {
+    const w = this.tvs.get(id)?.annWin;
+    if (!w || w.isDestroyed() || !w.isVisible()) return;
+    w.setAlwaysOnTop(true, "screen-saver", 2);
+    w.moveTop();
+  }
+
+  private annOverlayWindow(tv: Tv): BrowserWindow {
+    if (tv.annWin && !tv.annWin.isDestroyed()) return tv.annWin;
+    const area = this.o.windowed ? tv.win.getContentBounds() : tv.display.bounds;
+    // Not a child of the screen's window: raising it must never bring the page above the video.
+    const w = new BrowserWindow({
+      x: area.x,
+      y: area.y,
+      width: area.width,
+      height: 40,
+      frame: false,
+      transparent: true,
+      focusable: false,
+      skipTaskbar: true,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      alwaysOnTop: true,
+      show: false,
+      hasShadow: false,
+      enableLargerThanScreen: true,
+      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
+    });
+    w.setIgnoreMouseEvents(true);
+    w.setAlwaysOnTop(true, "screen-saver", 2);
+    tv.annWin = w;
+    tv.annReady = w.loadFile(join(STATIC, "announce.html")).catch(() => {});
+    return w;
   }
 
   off(id: string) {

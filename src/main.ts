@@ -94,6 +94,7 @@ async function start() {
     report: (m) => client?.send(m),
     touchMode: store.config.touchMode === true,
     bigKeyboard: store.config.bigKeyboard === true,
+    annOverVideo: (id, top) => video?.osdBelowTop(id, top),
     corner: (id) => {
       if (locked()) askPin(id);
     },
@@ -144,6 +145,7 @@ async function start() {
     log,
     geometry: (s) => screens.videoRect(s),
     covering: (s, on) => screens.coverForVideo(s, on),
+    raised: (s) => screens.raiseOverVideo(s),
     volume: (s, key) => volumeKey(s, key),
   });
   caps = video.available ? await probeVideoCaps() : undefined;

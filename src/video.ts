@@ -77,6 +77,8 @@ export interface VideoDeps {
   geometry: (screen: string) => Rect | undefined;
   /** The player is covering the screen (true) or has closed (false): move the kiosk window. */
   covering: (screen: string, on: boolean) => void;
+  /** mpv just put its window on top again (it does when the picture appears or resizes). */
+  raised?: (screen: string) => void;
   /**
    * A volume key: the PC's own volume (main.ts). Resolves "Volume 40%" / "Muted" for the OSD, or
    * undefined if this computer's volume can't be set (then mpv's own volume is used).
@@ -115,6 +117,8 @@ interface Player {
   pendingSub?: Track;
   menu?: Menu;
   menuTimer?: NodeJS.Timeout;
+  /** mpv's osd-margin-y now (moved below an announcement bar over the video). */
+  osdMargin?: number;
 }
 
 /** What mpv's end-file errors mean, without the link. */
@@ -326,6 +330,9 @@ export class VideoPlayers {
 
   private onEvent(p: Player, e: { event: string; [k: string]: unknown }) {
     if (p.done) return;
+    // mpv puts its window back on top (--ontop) when the picture appears or changes size:
+    // whatever we keep above it (an announcement bar, box 0.48.0) goes back above it.
+    if (e.event === "video-reconfig" || e.event === "playback-restart") this.d.raised?.(p.screen);
     if (e.event === "file-loaded") {
       p.loaded = true;
       const t = p.pendingSub;
@@ -391,6 +398,20 @@ export class VideoPlayers {
     this.d.log("video: asked the app", { screen: p.screen, action: typeof action === "string" ? action : Object.keys(action)[0] });
     this.d.send({ type: "video-remote", screen: p.screen, action });
     void this.osd(p, note);
+  }
+
+  /**
+   * Box 0.48.0: an announcement bar covers the top of this screen's video (fraction of its
+   * height; 0 = none): mpv's messages (volume, tracks) move down below it, so both show.
+   */
+  osdBelowTop(screen: string, fraction: number) {
+    const p = this.players.get(screen);
+    if (!p || p.done) return;
+    // osd-margin-y is in OSD pixels scaled to a 720-line window (mpv's default 22).
+    const margin = Math.round(22 + Math.max(0, Math.min(0.5, fraction)) * 720);
+    if (p.osdMargin === margin) return;
+    p.osdMargin = margin;
+    void p.ipc.command(["set_property", "osd-margin-y", margin]).catch(() => {});
   }
 
   /** A short message on the video. mpv expands ${...} in show-text: break it up in labels. */

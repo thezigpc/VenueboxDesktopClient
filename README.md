@@ -116,6 +116,14 @@ screen's page. It stays when the screen moves to another page and comes back aft
 goes on `clear`, at its `until` time and on `off`. Captions sit directly above a bottom bar. The
 text is never logged or written to disk (`src/announcement.ts`).
 
+**Over a video** (0.11.0, box 0.48.0+): hello also says `announcementsOverVideo: true`. While a
+movie plays on that screen, the bar is drawn in a small window of its own at the top (or bottom)
+edge, above the player: the same script and look as in the page, at the page's zoom. It can't
+be focused or clicked, so the player and the remote are untouched, and it goes back above mpv
+whenever mpv raises its window. The page keeps its own copy underneath, so when the movie ends
+the bar is already there. With a top bar, the player's own messages (volume, tracks) move down
+below it. Captions still never go over a video.
+
 **Touch screens and kiosks** (box 0.36.0+). A touchscreen this PC drives (a touchscreen laptop,
 an all-in-one) can be a **kiosk**, such as the check-in screen:
 - Venuebox reports which screens have a touchscreen (`touch` in `hello`).

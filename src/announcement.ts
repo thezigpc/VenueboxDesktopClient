@@ -41,6 +41,15 @@ export function cleanAnnouncement(msg: { text?: unknown; position?: unknown; unt
 }
 
 /**
+ * Box 0.48.0: where the bar goes. In the page whenever one is showing (under a video it's hidden,
+ * and it's already there when the video ends); also in the layer above the player while a video
+ * plays. Never on our own status/error/black view (no page showing).
+ */
+export function announcementLayers(a: Announcement | null, videoPlaying: boolean, pageShowing: boolean): { page: boolean; overlay: boolean } {
+  return { page: Boolean(a) && pageShowing, overlay: Boolean(a) && videoPlaying };
+}
+
+/**
  * The script a page runs: draws, updates or removes (null) the bar. Self-contained; safe to run
  * again and again.
  */

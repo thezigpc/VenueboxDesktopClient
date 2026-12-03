@@ -360,6 +360,7 @@ export class BoxClient {
             ...(wake ? { wake } : {}),
             captions: true,
             announcements: true,
+            announcementsOverVideo: true,
           } satisfies ClientMsg),
         );
       });
