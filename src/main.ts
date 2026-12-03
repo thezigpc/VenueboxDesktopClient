@@ -389,6 +389,10 @@ function onMessage(m: BoxMsg) {
       // Box 0.40.0: live captions. Never log the text.
       screens.caption(m.screen, m);
       break;
+    case "announcement":
+      // Box 0.47.0: an announcement staff aimed at this screen. Never log the text.
+      screens.announcement(m.screen, m);
+      break;
     case "preview":
       screens.preview(m.screen).then(
         (jpeg) => client.send({ type: "preview", requestId: m.requestId, screen: m.screen, jpeg }),

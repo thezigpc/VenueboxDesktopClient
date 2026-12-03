@@ -359,6 +359,7 @@ export class BoxClient {
             ...(keys?.length ? { keys } : {}),
             ...(wake ? { wake } : {}),
             captions: true,
+            announcements: true,
           } satisfies ClientMsg),
         );
       });

@@ -64,6 +64,7 @@ Flags and environment:
 | `src/kiosk.ts`, `src/screen-preload.ts`, `static/pin.*` | Kiosks (box 0.36.0): which screens have a touchscreen, the screen cookie for Electron, the lock-down PIN (scrypt, wrong-PIN back-off); the preload sets GameKit's flags, drops input on TVs nobody touches and watches the corner. |
 | `src/volume.ts`, `static/volume.*` | The PC's output volume for the remote's volume keys (Windows Core Audio helper, macOS, Linux) and the on-screen level. |
 | `src/captions.ts` | Live captions (box 0.40.0): the frame from a `caption` message and the script that dispatches the page event and draws the bar (mirrors the box's own). |
+| `src/announcement.ts` | Announcements for chosen screens (box 0.47.0): cleans an `announcement` message and holds the script that draws the bar (the box's own). |
 | `src/screen-ids.ts` | Screen ids that survive Windows renumbering monitors (sleep, docks, drivers, Remote Desktop): the primary display is `main`, a built-in panel otherwise `internal`, other monitors `x-` + a hash of their name (`-2`… for identical ones, left to right). |
 | `src/store.ts` | `config.json` + `token.dat` (Electron `safeStorage`: DPAPI / Keychain / keyring) in the app's user-data folder. |
 | `src/main.ts` | Wires it up: single instance, no display sleep, autoplay, tray, settings window (Ctrl+Alt+Shift+V), start at login (on by default for installed builds). |
@@ -108,6 +109,12 @@ comes back if the page reloads within that time. The page always gets the
 `bargames:caption` window event; a page with `<html data-bargames-captions="place">` places
 captions itself and gets no bar. A movie playing full screen covers the bar. The text is never
 logged or stored (`src/captions.ts`).
+
+**Announcements for chosen screens** (0.10.0, box 0.47.0+): hello says `announcements: true`, and
+each `announcement` message (the whole state) draws a bar across the top (or bottom) of that
+screen's page. It stays when the screen moves to another page and comes back after a reload; it
+goes on `clear`, at its `until` time and on `off`. Captions sit directly above a bottom bar. The
+text is never logged or written to disk (`src/announcement.ts`).
 
 **Touch screens and kiosks** (box 0.36.0+). A touchscreen this PC drives (a touchscreen laptop,
 an all-in-one) can be a **kiosk**, such as the check-in screen:

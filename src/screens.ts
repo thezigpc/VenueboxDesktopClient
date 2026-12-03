@@ -3,6 +3,7 @@
 
 import { BrowserWindow, ipcMain, screen, type Display } from "electron";
 import { join } from "node:path";
+import { announcementScript, cleanAnnouncement, type Announcement } from "./announcement";
 import { captionFrame, captionScript, CAPTION_FADE_MS, isClear, type CaptionFrame } from "./captions";
 import { cookieLog, toElectronCookie, touchScreens } from "./kiosk";
 import { screenIds } from "./screen-ids";
@@ -50,6 +51,9 @@ interface Tv {
   /** Box 0.40.0: the live captions drawn now (kept in memory only, for a page that reloads). */
   caption?: CaptionFrame;
   captionTimer?: NodeJS.Timeout;
+  /** Box 0.47.0: the announcement up on this screen (in memory only, for a page that reloads). */
+  announcement?: Announcement;
+  announcementTimer?: NodeJS.Timeout;
 }
 
 const STATIC = join(__dirname, "..", "..", "static");
@@ -354,6 +358,8 @@ export class ScreenManager {
       this.applyZoom(tv);
       // A page loaded while captions are up: draw them there too, for what's left of the 8 s.
       if (tv.caption) this.drawCaption(tv, tv.caption, CAPTION_FADE_MS - (Date.now() - tv.caption.at));
+      // A new page has no announcement bar: draw it again while it's still due.
+      if (tv.announcement && (!tv.announcement.until || tv.announcement.until > Date.now())) this.drawAnnouncement(tv, tv.announcement);
     });
     // Zoom is kept per site: set it again for each new document, and when the size changes.
     wc.on("did-navigate", () => this.applyZoom(tv));
@@ -537,6 +543,7 @@ export class ScreenManager {
     if (tv.retry) clearTimeout(tv.retry);
     if (tv.volumeHide) clearTimeout(tv.volumeHide);
     if (tv.captionTimer) clearTimeout(tv.captionTimer);
+    if (tv.announcementTimer) clearTimeout(tv.announcementTimer);
     if (tv.volumeWin && !tv.volumeWin.isDestroyed()) tv.volumeWin.destroy();
     if (tv.hang) clearTimeout(tv.hang);
     if (!tv.win.isDestroyed()) tv.win.destroy();
@@ -651,12 +658,46 @@ export class ScreenManager {
     void tv.win.webContents.executeJavaScript(captionScript(frame, fadeMs)).catch(() => {});
   }
 
+  /**
+   * Box 0.47.0: an announcement message (the whole state) for this screen. The bar stays across
+   * pages and goes on clear, at `until`, and on off. Never logs the text.
+   */
+  announcement(id: string, msg: { text?: unknown; position?: unknown; until?: unknown; colors?: unknown; clear?: unknown }) {
+    const tv = this.tvs.get(id);
+    if (!tv) return;
+    const a = cleanAnnouncement(msg);
+    if (tv.announcementTimer) clearTimeout(tv.announcementTimer);
+    tv.announcementTimer = undefined;
+    if (!a) {
+      if (tv.announcement) this.o.log("announcement cleared", { screen: id });
+      tv.announcement = undefined;
+      this.drawAnnouncement(tv, null);
+      return;
+    }
+    if (!tv.announcement) this.o.log("announcement showing", { screen: id });
+    tv.announcement = a;
+    this.drawAnnouncement(tv, a);
+    if (!a.until) return;
+    tv.announcementTimer = setTimeout(() => {
+      tv.announcementTimer = undefined;
+      tv.announcement = undefined;
+      this.drawAnnouncement(tv, null);
+      this.o.log("announcement ended", { screen: id });
+    }, a.until - Date.now());
+  }
+
+  private drawAnnouncement(tv: Tv, a: Announcement | null) {
+    if (tv.win.isDestroyed()) return;
+    void tv.win.webContents.executeJavaScript(announcementScript(a)).catch(() => {});
+  }
+
   off(id: string) {
     const away = this.away.get(id);
     if (away) away.url = away.title = undefined;
     const tv = this.tvs.get(id);
     if (!tv) return;
     if (tv.caption) this.caption(id, { clear: true });
+    if (tv.announcement) this.announcement(id, { clear: true });
     this.o.log("off", { screen: id });
     tv.url = undefined;
     tv.title = undefined;
